@@ -8,8 +8,8 @@ If this file and the code disagree, the code wins — then fix this file.
 - **Plain static HTML/CSS/JS only.** No frameworks, no build step, no package.json, no WASM, no server, no proxy. Everything here must deploy by `git push` to GitHub Pages.
 - Priorities: **simplicity and maintainability**. The rewrite exists specifically to replace a Go→WASM SPA; do not re-import its architecture, hand-rolled DOM framework, or structure.
 - Site must stay self-contained: relative paths only, no CDN dependencies, no external scripts.
-- Local working copy: `~/Website`. Old sandbox copies (e.g. `/tmp`, `~/handygold75`) are stale — ignore them.
-- Original repo for reference (assets/strings only): https://github.com/HandyGold75/HandyGold75.github.io — do **not** copy structure from it.
+- Local working copy: `~/HandyGold75.github.io` — a fork of the original, with `origin` = `HandyGold75-OC/HandyGold75.github.io` (where pushes go) and `upstream` = `HandyGold75/HandyGold75.github.io` (reference only). Old sandbox copies (e.g. `/tmp`, `~/handygold75`, the old `~/Website`) are stale — ignore them.
+- Original repo (`upstream`; assets/strings for reference only): https://github.com/HandyGold75/HandyGold75.github.io — do **not** copy structure from it.
 - **Task claiming: mark a task `in_progress` before starting work on it.** This is the lock that prevents multiple agents from working on the same task at once — never start an unmarked task, and never touch a task someone else has marked `in_progress` (check it first; if it's stale/abandoned, confirm before taking it over).
 - **Commit after every task.** When a task is done, make exactly one git commit for it (see §4.5). **Never bundle multiple tasks in the same commit** — one task = one commit, so each task can be reverted in isolation. A dirty working tree is how changes are lost; never finish a task without committing (except when the task itself produces no file changes).
 - **Never force, never push, by default.** Work with **local commits only** — do not push to any remote unless specifically asked to. Never force-push or rewrite shared history unless explicitly approved by the user (state what would be lost and ask first).
@@ -17,7 +17,7 @@ If this file and the code disagree, the code wins — then fix this file.
 ## 1. Project layout
 
 ```
-~/Website/
+~/HandyGold75.github.io/
 ├── index.html          # Home (root; paths like docs/style.css, pages/Links/links.html)
 ├── 404.html            # Redirects to /index.html (meta refresh)
 ├── CNAME               # www.handygold75.com — do not touch
@@ -115,7 +115,7 @@ Match the existing style — it's deliberately plain:
 ## 4. Common tasks
 
 ### 4.1 Add / edit / reorder a link
-Edit the `LINKS` array at the top of `js/links.js` — that is the single source of truth:
+Edit the `LINKS` array at the top of `pages/Links/links.js` — that is the single source of truth:
 
 ```js
 { cat: "Tools", img: "MyIcon.png", text: "My Tool", url: "https://example.com/" }
@@ -173,9 +173,9 @@ The project is a git repository (branch `main`) with identity `HandyGold75 <IZO@
 - Nuke an uncommitted mistake only: `git restore .` (reverts **all** uncommitted changes — confirm with `git status` first; does not touch history).
 - Do **not** use `git reset --hard` on a task's changes — it silently destroys history. `revert` is the default answer.
 
-**Deploy:** once a remote is configured, `git push` → GitHub Pages picks it up. `CNAME` = `www.handygold75.com` (already correct — don't edit). (No remote is configured yet — commits live locally in `~/Website/.git` until the owner adds one.)
+**Deploy:** both remotes are configured: `origin` = the fork `HandyGold75-OC/HandyGold75.github.io` (push here), `upstream` = the original (reference only — pull from it explicitly, never push to it). `git push` → GitHub Pages picks it up. `CNAME` = `www.handygold75.com` (already correct — don't edit).
 
-- **Local preview:** `cd ~/Website && python3 -m http.server 8931` (a server may already be running on 8931 — reuse it; check `curl -sI http://localhost:8931` first, kill with the process's PID if stale).
+- **Local preview:** `cd ~/HandyGold75.github.io && python3 -m http.server 8931` (a server may already be running on 8931 — reuse it; check `curl -sI http://localhost:8931` first, kill with the process's PID if stale).
 - Verify in a real browser after changes (pages were browser-verified at build time; keep that bar).
 
 ### 4.6 Import a game into the Games hub
