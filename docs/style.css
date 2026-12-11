@@ -1,82 +1,65 @@
+/* ============================================================
+   HandyGold75 - shared styles
+   Palette (kept from the original site):
+     bg #111 | panels #222 #191919 #202020 #1F1F1F
+     accent blue #55f | light blue text #bff | muted #88b
+     yellow #fbdf56 | dark yellow #dbbf36 | hover #66f #bbf
+   ============================================================ */
+
+/* ---------- fonts ---------- */
 @font-face {
   font-family: OpenDyslexic;
-  src: url("./fonts/OpenDyslexic/OpenDyslexicR.otf") format("opentype");
+  src: url("fonts/OpenDyslexic/OpenDyslexicR.otf") format("opentype");
 }
 @font-face {
   font-family: OpenDyslexic;
   font-weight: bold;
-  src: url("./fonts/OpenDyslexic/OpenDyslexicB.otf") format("opentype");
+  src: url("fonts/OpenDyslexic/OpenDyslexicB.otf") format("opentype");
 }
 @font-face {
   font-family: OpenDyslexic;
   font-style: italic;
-  src: url("./fonts/OpenDyslexic/OpenDyslexicI.otf") format("opentype");
+  src: url("fonts/OpenDyslexic/OpenDyslexicI.otf") format("opentype");
 }
 @font-face {
   font-family: OpenDyslexic;
   font-weight: bold;
   font-style: italic;
-  src: url("./fonts/OpenDyslexic/OpenDyslexicBI.otf") format("opentype");
+  src: url("fonts/OpenDyslexic/OpenDyslexicBI.otf") format("opentype");
 }
-
 @font-face {
   font-family: "Hack";
-  src:
-    url("./fonts/Hack/hack-regular.woff2?sha=3114f1256") format("woff2"),
-    url("./fonts/Hack/hack-regular.woff?sha=3114f1256") format("woff");
+  src: url("fonts/Hack/hack-regular.woff2") format("woff2");
   font-weight: 400;
-  font-style: normal;
 }
 @font-face {
   font-family: "Hack";
-  src:
-    url("./fonts/Hack/hack-bold.woff2?sha=3114f1256") format("woff2"),
-    url("./fonts/Hack/hack-bold.woff?sha=3114f1256") format("woff");
+  src: url("fonts/Hack/hack-bold.woff2") format("woff2");
   font-weight: 700;
-  font-style: normal;
 }
 @font-face {
   font-family: "Hack";
-  src:
-    url("./fonts/Hack/hack-italic.woff2?sha=3114f1256") format("woff2"),
-    url("./fonts/Hack/hack-italic.woff?sha=3114f1256") format("woff");
-  font-weight: 400;
+  src: url("fonts/Hack/hack-italic.woff2") format("woff2");
   font-style: italic;
 }
 @font-face {
   font-family: "Hack";
-  src:
-    url("./fonts/Hack/hack-bolditalic.woff2?sha=3114f1256") format("woff2"),
-    url("./fonts/Hack/hack-bolditalic.woff?sha=3114f1256") format("woff");
+  src: url("fonts/Hack/hack-bolditalic.woff2") format("woff2");
   font-weight: 700;
   font-style: italic;
 }
 
+/* ---------- base ---------- */
 body {
   background: #111;
   color: #55f;
-  font-family: OpenDyslexic;
+  font-family: OpenDyslexic, "Hack", monospace;
   font-size: min(max(1.5vw, 6px), 16px);
-  margin: auto;
-  max-width: calc(70% + 200px);
-  padding: 4px min(calc(2vw - 10px), 20px);
-}
-
-div {
-  background: #222;
-  margin: 0px auto;
-  padding: 4px;
-  border-radius: 10px;
-  overflow: hidden;
-
-  &.light {
-    background: #55f;
-  }
+  margin: 0;
 }
 
 h1 {
   color: #fbdf56;
-  /* color: #55f; */
   font-size: 200%;
   font-weight: bold;
   margin: 10px auto;
@@ -102,365 +85,391 @@ h2 {
 p {
   color: #55f;
   font-size: 100%;
-  margin: 0px;
+  margin: 0;
   text-align: center;
   border-radius: 8px;
+}
 
-  &.light {
-    color: #111;
-  }
+a {
+  color: #bff;
 }
 
 img {
   user-select: none;
 }
 
+/* ---------- buttons ---------- */
 button,
-.button {
+.btn {
   margin: 4px 2px;
-  max-height: 100%;
-  max-width: 100%;
   color: #bff;
-  outline: none;
+  background: #44f;
+  border: 2px solid #222;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 100%;
   text-align: center;
-  word-wrap: break-word;
-  overflow: hidden;
-  z-index: 100;
+  padding: 3px 6px;
+  cursor: pointer;
+  outline: none;
+  transition: margin 0.25s, padding 0.25s, color 0.25s, background 0.25s;
+}
+button:hover,
+.btn:hover {
+  margin: 5.5px 5px;
+  padding: 1.5px 3px;
+  color: #fff;
+  background: #66f;
+}
+button:active,
+.btn:active {
+  margin: 7px 8px;
+  padding: 0;
+  background: #bbf;
+  color: #55f;
+}
+button:disabled,
+.btn:disabled {
+  background: #222 !important;
+  color: #88b !important;
+  cursor: default;
+}
+button.small,
+.btn.small {
+  border-radius: 6px;
+  font-size: 75%;
+  padding: 2px 4px;
+}
+button.small:hover,
+.btn.small:hover {
+  margin: 5px 4px;
+  padding: 1px 2px;
+}
+button.small:active,
+.btn.small:active {
+  margin: 6px 6px;
+  padding: 0;
+}
 
-  transition:
-    max-width 0.25s,
-    max-height 0.25s,
-    opacity 0.25s;
+/* ---------- layout ---------- */
+/* dark button, as on the original site: gray face with a blue outline.
+   Used by the nav pane buttons and the show/hide button (black border). */
+button.dark,
+.btn.dark,
+.nav.dark {
+  color: #bff;
+  background: #333;
+  border: 2px solid #55f;
+}
+button.dark:hover:enabled,
+.btn.dark:hover,
+.nav.dark:hover {
+  color: #fff;
+  background: #444;
+}
+button.dark:active:enabled,
+.btn.dark:active,
+.nav.dark:active {
+  background: #bbf;
+  color: #55f;
+}
 
-  &:hover:enabled,
-  &.active {
-    transition:
-      margin 0.25s,
-      padding 0.25s,
-      color 0.25s,
-      background 0.25s,
-      border 0.25s;
-  }
+#showhide {
+  position: fixed;
+  top: 6px;
+  left: 6px;
+  z-index: 200;
+  width: 46px;
+  height: 46px;
+  padding: 6px;
+  cursor: pointer;
+  transition: margin 0.25s, padding 0.25s, color 0.25s, background 0.25s, border-color 0.25s;
+}
+#showhide.dark {
+  border: 3px solid #111;
+}
+#showhide img {
+  width: 100%;
+  height: 100%;
+  transition: transform 0.25s ease;
+}
+/* one icon for both states: the left-pointing chevron (Hide-H.svg) flips to
+   point right when the sidebar is hidden */
+body.sidebar-hidden #showhide img {
+  transform: rotate(180deg);
+}
 
-  &.active:hover:enabled {
-    transition:
-      margin 0.1s,
-      padding 0.1s,
-      color 0.1s,
-      background 0.1s,
-      border 0.1s;
-  }
+#sidebar {
+  position: fixed;
+  top: 62px;
+  left: 6px;
+  z-index: 250;
+  width: 178px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #191919;
+  border: 4px solid #111;
+  border-radius: 10px;
+  padding: 4px;
+  transition: transform 0.25s, opacity 0.25s;
+}
+body.sidebar-hidden #sidebar {
+  transform: translateX(-130%);
+  opacity: 0;
+  pointer-events: none;
+}
 
-  &:disabled {
-    background: #222 !important;
-    color: #88b !important;
-  }
+.nav {
+  display: block;
+  color: #bff;
+  background: #44f;
+  border: 2px solid #222;
+  border-radius: 8px;
+  text-align: center;
+  text-decoration: none;
+  padding: 3px 6px;
+  transition: margin 0.25s, padding 0.25s, color 0.25s, background 0.25s;
+}
 
-  &.dark {
-    background: #333;
-    border: 2px solid #55f;
+/* nav menu slide-in / slide-out, one button at a time (faster than the
+   contact-page flyout); toggled by js/nav.js.
+   The #showhide toggle button is deliberately excluded: it stays put while
+   only the pane and its buttons animate. */
+.nav {
+  transition-property: margin, padding, color, background, border-color, transform, opacity;
+}
+body.anim-open .nav {
+  animation: nav-slide-in 0.18s ease both;
+  animation-delay: calc(var(--stagger, 0) * 0.1s);
+}
+body.anim-close .nav {
+  animation: nav-slide-out 0.18s ease both;
+  animation-delay: calc((var(--stagger-total, 4) - var(--stagger, 0)) * 0.1s);
+}
+body.anim-close.nav-hidden .nav {
+  transition: margin 0.2s, padding 0.2s;
+  transform: translateX(-120%);
+  opacity: 0;
+  pointer-events: none;
+  margin-left: 0;
+}
+@keyframes nav-slide-in {
+  from { transform: translateX(-120%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes nav-slide-out {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(-120%); opacity: 0; }
+}
+/* on close, the pane background and the toggle chevron move in the same
+   0.18s as the last (showhide) button, so nothing lingers a second after
+   the stagger finishes */
+body.anim-close #sidebar {
+  animation: pane-slide-out 0.18s ease both;
+  animation-delay: calc(var(--stagger-total, 4) * 0.1s);
+}
+@keyframes pane-slide-out {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(-130%); opacity: 0; }
+}
+body.anim-close #showhide img {
+  animation: chevron-flip 0.18s ease both;
+  animation-delay: calc(var(--stagger-total, 4) * 0.1s);
+}
+@keyframes chevron-flip {
+  from { transform: rotate(0); }
+  to { transform: rotate(180deg); }
+}
+.nav:hover {
+  margin: 5.5px 5px;
+  padding: 1.5px 3px;
+  color: #fff;
+  background: #66f;
+}
+.nav.active {
+  background: #222;
+  color: #88b;
+  pointer-events: none;
+}
 
-    &:hover:enabled,
-    &.active {
-      color: #fff;
-      background: #444;
-      z-index: 101;
-    }
+/* ---------- page in/out animation (transition.js) ----------
+   The page element (#mainpage .content) itself grows/shrinks: on load (and
+   after each page switch) its max-height animates 0 -> the actual content
+   height (overflow hidden), so the page grows top to bottom; on the way
+   out it shrinks to max-height 0 (bottom to top), hiding the content before
+   the page changes. transition.js drives all of this inline - no keyframes
+   needed. */
 
-    &:active:enabled,
-    &.active:hover:enabled {
-      background: #bbf;
-      color: #55f;
-      z-index: 102;
-    }
-
-    &.border {
-      color: #fff;
-      background: #555;
-    }
-  }
-
-  &.light {
-    background: #44f;
-    border: 2px solid #222;
-
-    &:hover:enabled,
-    &.active {
-      color: #fff;
-      background: #66f;
-      z-index: 101;
-    }
-
-    &:active:enabled,
-    &.active:hover:enabled {
-      background: #bbf;
-      color: #55f;
-      z-index: 102;
-    }
-
-    &:disabled {
-      background: #33a;
-      color: #88b;
-    }
-
-    &.border {
-      color: #fff;
-      background: #77f;
-    }
-  }
-
-  &.large {
-    border-radius: 10px;
-    font-size: 125%;
-    padding: 4px 8px;
-
-    &:hover:enabled,
-    &.active {
-      margin: 6px 6px;
-      padding: 2px 4px;
-    }
-
-    &:active:enabled,
-    &.active:hover:enabled {
-      margin: 8px 10px;
-      padding: 0px;
-    }
-  }
-
-  &.medium {
-    border-radius: 8px;
-    font-size: 100%;
-    padding: 3px 6px;
-
-    &:hover:enabled,
-    &.active {
-      margin: 5.5px 5px;
-      padding: 1.5px 3px;
-    }
-
-    &:active:enabled,
-    &.active:hover:enabled {
-      margin: 7px 8px;
-      padding: 0px;
-    }
-  }
-
-  &.small {
-    border-radius: 6px;
-    font-size: 75%;
-    padding: 2px 4px;
-
-    &:hover:enabled,
-    &.active {
-      margin: 5px 4px;
-      padding: 1px 2px;
-    }
-
-    &:active:enabled,
-    &.active:hover:enabled {
-      margin: 6px 6px;
-      padding: 0px;
-    }
-  }
-
-  &.imgBtn {
-    background: transparent;
-    border: 3px solid #222;
-    margin: 4px;
-
-    &:hover:enabled,
-    &.active {
-      color: #fff;
-      background: #444;
-      border: 3px solid #fbdf56;
-      z-index: 101;
-
-      > img {
-        transition:
-          height 0.25s,
-          width 0.25s,
-          padding 0.25s;
-      }
-    }
-
-    &:active:enabled,
-    &.active:hover:enabled {
-      background: #dbbf36;
-      border: 3px solid #fbdf56;
-      color: #fbdf56;
-      z-index: 102;
-
-      > img {
-        transition:
-          height 0.1s,
-          width 0.1s,
-          padding 0.1s;
-      }
-    }
-
-    > img {
-      margin: 0px 0px -7.75px 0px;
-      max-height: 100%;
-      max-width: 100%;
-      user-select: none;
-      transition:
-        max-width 0.25s,
-        max-height 0.25s;
-    }
-    &.imgBtnBorder {
-      background: #333;
-      border: 3px solid #fbdf56;
-    }
-
-    &.imgBtnLarge {
-      border-radius: 10px;
-      padding: 8px;
-
-      > img {
-        height: 75px;
-        width: 75px;
-        padding: 0px;
-      }
-
-      &:hover:enabled,
-      &.active {
-        margin: 8px;
-        padding: 4px;
-
-        > img {
-          height: 72px;
-          width: 72px;
-          padding: 1.5px;
-        }
-      }
-
-      &:active:enabled,
-      &.active:hover:enabled {
-        margin: 12px;
-        padding: 0px;
-
-        > img {
-          height: 69px;
-          width: 69px;
-          padding: 3px;
-        }
-      }
-    }
-
-    &.imgBtnMedium {
-      border-radius: 8px;
-      padding: 6px;
-
-      > img {
-        height: 50px;
-        width: 50px;
-        padding: 0px;
-      }
-
-      &:hover:enabled,
-      &.active {
-        margin: 7px;
-        padding: 3px;
-
-        > img {
-          height: 48px;
-          width: 48px;
-          padding: 1px;
-        }
-      }
-
-      &:active:enabled,
-      &.active:hover:enabled {
-        margin: 10px;
-        padding: 0px;
-
-        > img {
-          height: 46px;
-          width: 46px;
-          padding: 2px;
-        }
-      }
-    }
-
-    &.imgBtnSmall {
-      border-radius: 6px;
-      padding: 4px;
-
-      > img {
-        height: 25px;
-        width: 25px;
-        padding: 0px;
-      }
-
-      &:hover:enabled,
-      &.active {
-        margin: 6px;
-        padding: 2px;
-
-        > img {
-          height: 24px;
-          width: 24px;
-          padding: 0.5px;
-        }
-      }
-
-      &:active:enabled,
-      &.active:hover:enabled {
-        margin: 8px;
-        padding: 0px;
-
-        > img {
-          height: 23px;
-          width: 23px;
-          padding: 1px;
-        }
-      }
-    }
+/* respect the OS-level motion setting: skip the contact flyouts */
+@media (prefers-reduced-motion: reduce) {
+  .contact_divs.left,
+  .contact_divs.right {
+    animation: none;
   }
 }
 
-input,
-.input,
-select,
-.select {
-  z-index: 110;
-  background: #333;
-  border: 2px solid #55f;
+#mainpage {
+  margin: 6px 6px 70px 6px;
+}
+
+.content {
+  max-width: calc(70% + 200px);
+  margin: 0 auto;
+  background: #222;
   border-radius: 10px;
-  color: #bff;
-  font-size: 100%;
-  margin: 5px;
-  outline: none;
-  padding: 3px 6px;
-  box-sizing: content-box;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  padding: 4px;
+}
 
-  &:hover,
-  &:focus {
-    z-index: 111;
-    background: #444;
-    color: #fff;
-    overflow-y: scroll;
-    scrollbar-width: auto;
-    transition:
-      color 0.25s,
-      background 0.25s;
-  }
+#footer {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #55f;
+  color: #111;
+  padding: 2px 6px;
+}
+#footer span {
+  color: #111;
+  font-weight: bold;
+}
 
-  &:focus {
-    z-index: 112;
-    background: #444;
-    color: #fff;
-    overflow-y: scroll;
-    scrollbar-width: auto;
-    transition:
-      color 0.1s,
-      background 0.1s;
-  }
+/* ---------- home page ---------- */
+.content ul {
+  /* bullets form one consistent column; the item text starts at the same
+     left edge as the surrounding (centered) paragraphs */
+  margin: 6px 0 6px 1.3em;
+  max-width: 100%;
+  text-align: left;
+}
+.content li {
+  color: #55f;
+  margin: 5px 0;
+  list-style-position: outside;
+}
 
-  &:disabled {
-    background: #222;
-    color: #88b;
+/* ---------- links page ---------- */
+.cat {
+  margin: 6px 0;
+}
+.cat > h2 {
+  cursor: pointer;
+}
+.cat > h2:hover {
+  color: #fff;
+  background: #2a2a2a;
+}
+.cat_links {
+  display: flex;
+  flex-wrap: wrap;
+  /* a row holds at most 6 cells; with the old grid the rows shared one set
+     of columns, so a short last row (7+ items wrapping) sat flush left in
+     the first 5 of 6 columns. Flex centers each row, so a short last row is
+     centered while full rows still fill the width. */
+  justify-content: center;
+  gap: 6px;
+  max-height: 1000px;
+  overflow: hidden;
+  transition: max-height 0.25s;
+  padding: 2px;
+}
+.cat.folded .cat_links {
+  max-height: 0;
+  padding: 0;
+  border-width: 0;
+}
+.link {
+  display: flex;
+  flex-direction: column;
+  /* one cell = 1/6 of the width (at least 110px on narrow screens). A row
+     of 6 items fills exactly; rows with fewer items stretch to fill the
+     space, and a short last row (7+ items wrapping) is centered as a group
+     (no max-width cap: a full row of 6 fits exactly, shorter rows share the
+     leftover space) */
+  flex: 1 1 max(110px, calc((100% - 30px) / 6));
+}
+.link a {
+  display: block;
+  width: 100%;
+}
+.link img {
+  display: block; /* block so margin:0 auto actually centers it; as an
+     inline-block the auto margins collapse to 0 and a max-width icon sat flush left */
+  width: 100%;
+  /* cap icon size so short rows (fewer than 6 items) don't stretch into
+     huge logos: roughly one cell wide in a full 6-per-row */
+  max-width: 128px;
+  margin: 0 auto;
+  height: auto;
+  border-radius: 6px;
+  transition: opacity 0.25s;
+}
+.link a:hover img {
+  opacity: 0.75;
+}
+.link p {
+  font-size: 90%;
+  margin-top: 4px;
+}
+
+/* ---------- contact page ---------- */
+.contact_divs {
+  display: flex;
+  align-items: center;
+  width: 66%; /* about 2/3 of the page: left rows start at the left, right rows at the right */
+  margin: 8px 0;
+  background: #1F1F1F;
+  border: 4px solid #111;
+  border-radius: 10px;
+  padding: 6px;
+}
+.contact_divs.left {
+  margin-right: auto;
+  animation: slide-in-left 0.6s ease both;
+  animation-delay: calc(var(--flyout-order, 0) * 0.15s);
+}
+.contact_divs.right {
+  margin-left: auto;
+  justify-content: flex-end; /* push the text+icon pair to the right edge of the item */
+  animation: slide-in-right 0.6s ease both;
+  animation-delay: calc(var(--flyout-order, 0) * 0.15s);
+}
+.contact_divs img {
+  display: block; /* block, not inline-block: kills the ~5px line-box gap that
+     sat the icon lower than the text (extra bottom padding) */
+  flex-shrink: 0;
+  max-width: 10vh;
+  max-height: 10vh;
+  width: auto;
+  height: auto;
+}
+.contact_divs .txt {
+  color: #55f;
+  font-size: 3vh;
+  margin: 0 10px;
+  text-decoration: none;
+  word-break: break-word;
+}
+@keyframes slide-in-left {
+  from { transform: translateX(-40px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes slide-in-right {
+  from { transform: translateX(40px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* ---------- small screens ---------- */
+@media (max-width: 600px) {
+  #sidebar { width: 150px; }
+  .content { max-width: 100%; }
+  .contact_divs img {
+    max-width: 14vw;
+    max-height: 14vw;
   }
 }

@@ -1,5 +1,5 @@
-*.bin
-*.exe
+# local scratch / dev-only files (keep these out of the tree)
+_*.html
 *.log
-*.json
-server/data
+*.swp
+.DS_Store

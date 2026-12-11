@@ -1,0 +1,217 @@
+# SKILLS.md — how to work on this project
+
+Handoff skills/cheatsheet for anyone (human or agent) touching **handygold75.com**.
+If this file and the code disagree, the code wins — then fix this file.
+
+## 0. Non-negotiables (read first)
+
+- **Plain static HTML/CSS/JS only.** No frameworks, no build step, no package.json, no WASM, no server, no proxy. Everything here must deploy by `git push` to GitHub Pages.
+- Priorities: **simplicity and maintainability**. The rewrite exists specifically to replace a Go→WASM SPA; do not re-import its architecture, hand-rolled DOM framework, or structure.
+- Site must stay self-contained: relative paths only, no CDN dependencies, no external scripts.
+- Local working copy: `~/Website`. Old sandbox copies (e.g. `/tmp`, `~/handygold75`) are stale — ignore them.
+- Original repo for reference (assets/strings only): https://github.com/HandyGold75/HandyGold75.github.io — do **not** copy structure from it.
+- **Task claiming: mark a task `in_progress` before starting work on it.** This is the lock that prevents multiple agents from working on the same task at once — never start an unmarked task, and never touch a task someone else has marked `in_progress` (check it first; if it's stale/abandoned, confirm before taking it over).
+- **Commit after every task.** When a task is done, make exactly one git commit for it (see §4.5). **Never bundle multiple tasks in the same commit** — one task = one commit, so each task can be reverted in isolation. A dirty working tree is how changes are lost; never finish a task without committing (except when the task itself produces no file changes).
+- **Never force, never push, by default.** Work with **local commits only** — do not push to any remote unless specifically asked to. Never force-push or rewrite shared history unless explicitly approved by the user (state what would be lost and ask first).
+
+## 1. Project layout
+
+```
+~/Website/
+├── index.html          # Home (root; paths like docs/style.css, pages/Links/links.html)
+├── 404.html            # Redirects to /index.html (meta refresh)
+├── CNAME               # www.handygold75.com — do not touch
+├── favicon.ico
+├── .gitignore
+├── docs/               # Shared, non-page files
+│   ├── style.css       # THE stylesheet — one shared file for all pages
+│   ├── nav.js          # Shared: sidebar toggle, active-page highlight, back-to-top
+│   ├── assets/         # Images, in subfolders named after the page that uses them
+│   │   ├── Contact/    # PNG icons: GitHub, Discord, Steam, YouTube, Twitch, Snapchat, Spotify, KSuite (mail), Signal
+│   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
+│   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
+│   └── fonts/
+│       ├── OpenDyslexic/  # R/B/I/BI .otf — body font
+│       └── Hack/          # regular/bold/italic/bolditalic .woff2 — monospace accent
+└── pages/              # All pages except index: one folder per page, named after the page
+    ├── Links/          # links.html + links.js (data-driven grid, category fold state)
+    ├── Contact/        # contact.html (static staggered rows)
+    ├── Spotify/        # spotify.html — placeholder; Stage 2 target (spotify.js goes here)
+    └── Games/          # games.html + games.js (hub, data-driven) + games.css
+        ├── Pong/       # each game = one subfolder: <Name>.html (+ .css, .js)
+        └── …           #   plus a nested SKILL.md (game-dev skill, see §4.6)
+```
+
+Total codebase is ~1150 lines. Every page follows the same skeleton (copy from any existing page; paths shown for a page in `pages/<Name>/` — root pages use the same names without the `../../` prefix):
+
+```html
+<body>
+  <button id="showhide" aria-label="Hide menu"><img src="../../docs/assets/General/Hide-H.svg" alt=""></button>
+  <nav id="sidebar">
+    <a class="nav" data-page="index.html" href="../../index.html">Home</a>
+    <a class="nav" data-page="links.html" href="../Links/links.html">Links</a>
+    <a class="nav" data-page="contact.html" href="../Contact/contact.html">Contact</a>
+    <a class="nav" data-page="spotify.html" href="../Spotify/spotify.html">Spotify</a>
+    <a class="nav" data-page="games.html" href="../Games/games.html">Games</a>
+  </nav>
+  <main id="mainpage">
+    <div class="content">
+      <h1>Title</h1>
+      ...
+    </div>
+  </main>
+  <footer id="footer">
+    <span>HandyGold75 - 2022 / 2026</span>
+    <button id="backtotop" class="small" type="button">Back to top</button>
+  </footer>
+  <script src="../../docs/nav.js"></script>
+  <!-- page-specific script(s) after nav.js, from the page's own folder -->
+</body>
+```
+
+## 2. Design system (keep it)
+
+**Palette** (lifted verbatim from the original, in `docs/style.css` header comment):
+
+| Role | Color |
+|---|---|
+| page background | `#111` |
+| panels | `#222`, `#191919`, `#202020`, `#1F1F1F` |
+| accent (buttons, footer bar, default text on dark) | `#55f` |
+| light text (links) | `#bff` |
+| muted | `#88b` |
+| yellow — h1 headings, `#showhide` border, hover | `#fbdf56` (darker variant `#dbbf36`) |
+| button hover / pressed | `#66f` / `#bbf` |
+
+**Fonts:** OpenDyslexic for body (registered `@font-face` in style.css, weights R/B/I/BI), Hack as monospace fallback/accents. Font files live in `docs/fonts/`, referenced from `docs/style.css` as `fonts/...` (relative to the CSS file); never swap to web fonts or CDNs.
+
+**Per-page layout contract:**
+- Fixed top-left `#showhide` button (46×46, yellow `#dbbf36` border) → toggles `body.sidebar-hidden`.
+- Fixed left `#sidebar` (178px, slides out via `translateX(-130%)` when hidden).
+- Centered `#mainpage > .content` panel (`max-width: calc(70% + 200px)`, bg `#222`).
+- Fixed bottom `#footer` bar, solid blue `#55f`, with back-to-top `.small` button.
+- Headings: `h1` = yellow on `#191919`, centered, `border: 4px solid #111`. `h2` = blue on `#202020` (used as clickable category headers on the links page).
+- Buttons have the signature "expand" hover (margin/padding shift) — new buttons should use `button`/`.btn` classes, not custom styles.
+- ≤600px: sidebar shrinks to 150px, content goes full width. Match the existing media query; don't build new breakpoints casually.
+
+**Existing localStorage keys** (prefix convention `hg75_`):
+- `hg75_sidebar_hidden` = `"1"`/`"0"` (nav.js)
+- `hg75_folded_cats` = JSON `{ "cat_slug": true }` (links.js)
+- New keys: continue the `hg75_` prefix.
+
+## 3. Coding conventions
+
+Match the existing style — it's deliberately plain:
+
+- IIFE per script file: `(function () { ... })();`
+- `var`, `function` declarations (ES5-ish); no modules, no arrow-only style, no classes needed.
+- All init inside `document.addEventListener("DOMContentLoaded", ...)`; scripts are loaded at end of `<body>`.
+- All `localStorage` access wrapped in `try/catch` (private-mode safe).
+- External links: `target="_blank" rel="noopener"` always.
+- Images: `loading="lazy"` where a list of many is rendered; `alt` text required; icons referenced by relative path from the asset subfolder.
+- No inline styles except per-row CSS custom properties where animation order is needed (e.g. `style="--flyout-order:N"` in contact.html).
+- All shared styling goes in `docs/style.css` (page-scoped sections already live there: links, contact). New page styles: add a clearly commented section in the same file, or a page-scoped CSS file in the page's own `pages/<Name>/` folder.
+
+## 4. Common tasks
+
+### 4.1 Add / edit / reorder a link
+Edit the `LINKS` array at the top of `js/links.js` — that is the single source of truth:
+
+```js
+{ cat: "Tools", img: "MyIcon.png", text: "My Tool", url: "https://example.com/" }
+```
+
+- `cat` is free text; **a new category appears automatically** in first-use order. No other file changes needed.
+- Icon must exist in `docs/assets/Links/` (it is referenced as `../../docs/assets/Links/<img>` from the page). Reuse an existing icon if a suitable one exists.
+- Reorder array entries to reorder within a category; categories follow array order.
+- Fold state is per-category-slug in localStorage, so renamed categories "reset" fold state (expected).
+
+### 4.2 Add a contact row
+`pages/Contact/contact.html` is static. Copy a `.contact_divs left|right` row, increment its `--flyout-order`, and add the PNG icon to `docs/assets/Contact/` if new (referenced as `../../docs/assets/Contact/<icon>`). Left rows: icon left / text right. Right rows: text left / icon right.
+
+### 4.3 Add a new page
+1. Create `pages/<Name>/` and put the page files in it: `<name>.html` plus `<name>.css` / `<name>.js` when the page has them (copy `pages/Spotify/spotify.html` as the minimal skeleton).
+2. Fix the path prefixes: from a page folder `../../` = site root, `../../docs/` = shared css/js/assets, `../<Other>/` = sibling page. (`index.html` and `404.html` stay at root and use `docs/...` / `pages/...`.)
+3. Change `<title>` if desired and the `<h1>`.
+4. Add `<a class="nav" data-page="<name>.html" href="<relative href>">Label</a>` to **the sidebar of every page** (the sidebar block is duplicated per page — there is no shared include, by design). `data-page` is the bare lowercase filename; `nav.js` matches it against the last segment of the URL automatically.
+5. Page-specific JS: load after `../../docs/nav.js`, and keep it in the page's own folder.
+
+### 4.4 Spotify now-playing widget (Stage 2, target: `spotify.html`)
+
+Fully client-side plan (owner-approved scope — Spotify only, no Sonos API, no proxy, no server):
+
+1. **Auth: Spotify Implicit Grant** — redirect to `https://accounts.spotify.com/authorize?client_id=...&response_type=token&redirect_uri=...&scope=...`
+   - `client_id` is public and safe in a static site.
+   - Token arrives in the URL **fragment** (`#access_token=...`) — never touches a server; parse it in JS, then `history.replaceState` to clean the URL.
+   - Scopes needed: `user-read-playback-state` (display) + `user-modify-playback-state` (controls).
+2. **Store** the access token in `localStorage` (`hg75_spotify_token`); on page load, if present, go straight to polling.
+3. **Poll** `GET https://api.spotify.com/v1/me/player` every ~5 s with `Authorization: Bearer <token>`. Read:
+   - `track.name`, `track.artists[].name` (join with ", "), `track.album.name`
+   - `track.album.images` (pick an intermediate size; `images` array is large→small)
+   - `device.name` (this is how the Sonos device shows up — it is the active device), `device.is_active`
+   - `progress_ms`, `duration_ms` → progress bar; `is_playing` → state.
+4. **Controls:** `PUT https://api.spotify.com/v1/me/player/play | pause | next | previous` (optional later: volume via `PUT /v1/me/player/volume`, seek via `PUT /v1/me/player/position`).
+5. **401 handling (critical):** implicit-grant tokens **expire after ~1 h with no refresh token** → on 401, stop polling, show a "Reconnect Spotify" button that re-runs the authorize flow.
+6. **No device connected:** Spotify returns `404` for `/me/player` when nothing is playing → show an idle state ("Nothing playing / Connect a device"), not an error.
+7. Keep the **entire widget in one self-contained JS file** (e.g. `pages/Spotify/spotify.js` + a `#widget` container in `pages/Spotify/spotify.html`) so it can be swapped/removed without touching anything else.
+8. Spotify Web API is HTTPS + CORS-enabled → fetch directly from the page origin; GitHub Pages (https) is fine.
+
+### 4.5 Git & deploy
+
+The project is a git repository (branch `main`) with identity `HandyGold75 <IZO@hg75.nl>` (set in `.git/config`, repo-local). `.gitignore` excludes local scratch files (e.g. `_measure.html`) — keep dev-only files out of the tree by ignoring them.
+
+**Commit rule (mandatory):**
+1. After **every task is done**, commit: `git add -A && git commit -m "<what the task was>"`.
+2. **One task = one commit.** Never combine changes from multiple tasks in a single commit — this keeps every task independently revertible.
+3. Commit messages: short, imperative, describe the task (e.g. `Fix homepage text`, not `fix stuff`).
+4. Before committing, check `git status` so you don't commit stray scratch files; untracked junk belongs in `.gitignore`, not in history.
+
+**Reverting (the whole point of the commits):**
+- See what changed: `git status` (uncommitted), `git diff` (uncommitted diff), `git log --oneline` (history).
+- Undo uncommitted changes to a file: `git restore <file>` (or `git checkout -- <file>`).
+- Undo a whole task (already committed): `git revert <commit-sha>` — creates a new commit that undoes it; safe, keeps history honest.
+- Nuke an uncommitted mistake only: `git restore .` (reverts **all** uncommitted changes — confirm with `git status` first; does not touch history).
+- Do **not** use `git reset --hard` on a task's changes — it silently destroys history. `revert` is the default answer.
+
+**Deploy:** once a remote is configured, `git push` → GitHub Pages picks it up. `CNAME` = `www.handygold75.com` (already correct — don't edit). (No remote is configured yet — commits live locally in `~/Website/.git` until the owner adds one.)
+
+- **Local preview:** `cd ~/Website && python3 -m http.server 8931` (a server may already be running on 8931 — reuse it; check `curl -sI http://localhost:8931` first, kill with the process's PID if stale).
+- Verify in a real browser after changes (pages were browser-verified at build time; keep that bar).
+
+### 4.6 Import a game into the Games hub
+
+Games are developed **elsewhere** (their own project), then imported into the site. Each game lives in its own folder under `pages/Games/`, named after the game:
+
+```
+pages/Games/
+├── games.html / games.js / games.css   # the hub page itself
+├── Pong/
+│   ├── Pong.html     # the game entry — capitalised, matches the folder name
+│   ├── style.css     # (or any css/js the game uses — game files keep their own names)
+│   ├── game.js
+│   └── SKILL.md      # nested skill: how to work on *this game*
+```
+
+Import checklist:
+
+1. Copy the game files into `pages/Games/<Name>/` (the folder is the unit of import — move the game in whole, never split its files across the site).
+2. The game's entry file is `<Name>.html` inside its own folder (e.g. `Pong.html`, not `pong.html` — the site's convention is lowercase filenames; games are the exception because the folder and entry share the game's name).
+3. **Fix the path prefixes inside the game files:** from `pages/Games/<Name>/` use `../../../` = site root, `../../../docs/` = shared css/js/assets, `../` = the Games hub, `../<OtherGame>/` = a sibling game. Game-specific css/js stay in the game's own folder.
+4. **Add a nav sidebar to the game page** (every page has one — copy the block from the hub `games.html`; the Games entry uses `data-page="games.html"`).
+5. **List it on the hub:** add a line to the `GAMES` array at the top of `pages/Games/games.js`:
+
+   ```js
+   { name: "Pong", folder: "Pong", entry: "Pong.html", text: "The classic paddle duel.", cat: "Arcade" }
+   ```
+
+   - `cat` is free text; a new category appears automatically in first-use order (same as the links page). No other hub changes needed.
+   - The placeholder Pong (added before the game's files exist) follows the exact same shape — the hub links to `pages/Games/Pong/Pong.html`, which currently holds a "coming soon" page.
+6. **Nested SKILL.md rule:** each game folder carries its own `SKILL.md` that documents how to develop *that game* (its own conventions, controls, state). It is **only** relevant when working on the game itself; site-wide work (the hub, nav, shared css, deploy) uses the root `SKILL.md` and does not need the nested one. If a game's nested SKILL.md and the root disagree, the root wins for anything outside the game folder.
+7. Games are self-contained static HTML/CSS/JS like everything else: relative paths only, no build step, no CDN.
+
+## 5. Gotchas / history
+
+- The original site had URL bugs (e.g. `https:discordapp.com` missing slash); this rewrite uses corrected URLs — don't "restore" them.
+- The original was a Go/WASM SPA + self-hosted Go backend (Sonos, Tapo plugs, admin). **All of that is intentionally gone**: no Tapo, no admin, no user management, no Sonos-native API. Sonos state will surface only via the Spotify API (the Sonos box appears as the active Spotify device).
+- Owner's identity for any external references: handle **HandyGold75** everywhere; **current contact email: IZO@hg75.nl** (changed 2026). Note: `contact.html` still shows the old `IZO@HandyGold75.com` — the site itself gets updated in a separate task.
+- Do not add a build tool, task runner, or `node_modules`. "I need npm for X" is a stop signal: find the no-dependency equivalent.

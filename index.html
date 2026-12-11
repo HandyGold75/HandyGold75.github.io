@@ -1,29 +1,49 @@
 <!doctype html>
-<html id="html" lang="en-US" style="scroll-behavior: smooth">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>HandyGold75</title>
-    <link href="./docs/assets/;D.ico" rel="icon" type="image/x-icon" />
-    <link rel="stylesheet" href="./docs/style.css" />
-    <script src="https://www.youtube.com/iframe_api"></script>
-    <script src="./docs/wasm/wasm_exec.js"></script>
-  </head>
-  <body id="body">
-    <script>
-      if (!WebAssembly.instantiateStreaming) {
-        WebAssembly.instantiateStreaming = async (resp, importObject) => {
-          const source = await (await resp).arrayBuffer();
-          return await WebAssembly.instantiate(source, importObject);
-        };
-      }
-      const go = new Go();
-      WebAssembly.instantiateStreaming(
-        fetch("./docs/wasm/main.wasm"),
-        go.importObject,
-      ).then((result) => {
-        go.run(result.instance);
-      });
-    </script>
-  </body>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HandyGold75</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="docs/style.css">
+</head>
+<body>
+  <button id="showhide" aria-label="Hide menu"><img src="docs/assets/General/Hide-H.svg" alt=""></button>
+  <nav id="sidebar">
+    <a class="nav" data-page="index.html" href="index.html">Home</a>
+    <a class="nav" data-page="links.html" href="pages/Links/links.html">Links</a>
+    <a class="nav" data-page="contact.html" href="pages/Contact/contact.html">Contact</a>
+    <a class="nav" data-page="spotify.html" href="pages/Spotify/spotify.html">Spotify</a>
+    <a class="nav" data-page="games.html" href="pages/Games/games.html">Games</a>
+  </nav>
+  <main id="mainpage">
+    <div class="content">
+      <h1>Home</h1>
+      <p>Welcome to my corner of the internet: a quick-link hub, the places to reach me, and a spot where your Spotify now-playing will show up.<br></p>
+      <p>This site has been around for a few years and a few rewrites. The page below is the short version of that story - including what got axed along the way.</p>
+      <h2>Development history</h2>
+      <p>The site went live in November 2022 as a Python app compiled to WebAssembly. The build step got in the way of small changes, so everything was rewritten in Go: a Go/WASM frontend served by a self-hosted Go backend (go.HandyGold75.com), configured through config.json, with a login page, 7-day auth tokens and per-IP request limits. The Python version kept serving the same purpose on its own subdomain, py.handygold75.com, until it got axed just after the Go version was set live and the py version was taken down.<br></p>
+      <p>That backend made the site a real toolset instead of a bag of links - Sonos speakers, Tapo plugs, YouTube downloads and an admin suite all ran server-side. The catch was that a personal page no longer needed a full server stack, so this is the current iteration: plain HTML, CSS and JS. Same look, same links, no build step - the heavy lifting now lives in the services the links point to.</p>
+      <p><i>Note: this port of the site from the Go version to plain HTML, CSS and JS was done with the help of AI - the Qwen model.</i></p>
+      <h2>Axed services</h2>
+      <p>The Go backend ran a set of services this static site can no longer host. A line on each, from the old repo:</p>
+      <ul>
+        <li><b>Sonos</b> - a browser player for the Sonos speakers: play/pause, seek, volume, queue, repeat and shuffle; the backend discovered speakers on a configured subnet and relayed the commands.</li>
+        <li><b>Tapo</b> - control of Tapo power plugs: on/off per plug, status readout, and time-based auto schedules by month, week, day, hour and minute.</li>
+        <li><b>YTDL</b> - on-demand YouTube video downloads, executed through the backend instead of on your own machine.</li>
+        <li><b>Console</b> - a web terminal for the backend: a coloured CLI prompt running server commands right in the browser.</li>
+        <li><b>Admin</b> - the admin area: user management (enable/disable accounts), config editing, a live monitor and a log viewer, all behind the login page.</li>
+        <li><b>Monitoring</b> - backend health checks per module, a restart watchdog (max restarts per hour before giving up), levelled logging to console and file, and per-IP request rate limits, all stored under ./data.</li>
+        <li><b>Sheets</b> - a Google Sheets hookup: running queries against a sheet, listing software licences and displaying test results.</li>
+      </ul>
+      <p>Some of it may return - the Spotify now-playing display is already on the way (see the Spotify page). Until then, the Links and Contact pages carry the load.</p>
+    </div>
+  </main>
+  <footer id="footer">
+    <span>HandyGold75 - 2022 / 2026</span>
+    <button id="backtotop" class="small" type="button">Back to top</button>
+  </footer>
+  <script src="docs/nav.js"></script>
+  <script src="docs/transition.js"></script>
+</body>
 </html>
