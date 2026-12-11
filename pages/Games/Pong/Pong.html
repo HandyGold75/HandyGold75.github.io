@@ -6,6 +6,7 @@
   <title>HandyGold75</title>
   <link rel="icon" href="../../../favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="../../../docs/style.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <button id="showhide" aria-label="Hide menu"><img src="../../../docs/assets/General/Hide-H.svg" alt=""></button>
@@ -19,7 +20,55 @@
   <main id="mainpage">
     <div class="content">
       <h1>Pong</h1>
-      <p>Still under construction - this game is being developed elsewhere and hasn't landed here yet.<br>Back soon. Meanwhile the Games page lists everything that's playable (and coming).</p>
+      <p>First to 7 points wins.</p>
+      <div class="game-wrap game-screen">
+        <div class="toolbar">
+          <label class="select-label" for="difficulty">Mode</label>
+          <select id="difficulty" class="toolbar-select">
+            <option value="medium" selected>Easy</option>
+            <option value="hard">Medium</option>
+            <option value="expert">Hard</option>
+            <option value="human">VS</option>
+          </select>
+          <label class="select-label" for="theme">Theme</label>
+          <select id="theme" class="toolbar-select">
+            <option value="midnight" selected>Midnight</option>
+            <option value="classic">Classic</option>
+            <option value="ember">Ember</option>
+            <option value="ocean">Ocean</option>
+            <option value="gold">Gold</option>
+          </select>
+        </div>
+
+        <div class="scoreboard">
+          <div class="score-block">
+            <span class="score-label" id="score-label-player">You</span>
+            <span class="score" id="score-player">0</span>
+          </div>
+          <div class="score-block">
+            <span class="score-label" id="score-label-cpu">CPU</span>
+            <span class="score" id="score-cpu">0</span>
+          </div>
+        </div>
+
+        <div class="canvas-shell">
+          <canvas id="game" width="800" height="500"></canvas>
+          <div class="overlay" id="overlay">
+            <div class="overlay-content" id="overlay-content">
+              <h2 class="overlay-title" id="overlay-title">PONG</h2>
+              <p class="overlay-text" id="overlay-text">
+                Mouse or W / S / Arrow keys to move.<br>
+                Space to start or pause.
+              </p>
+              <button class="btn" id="start-btn">Start</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-hint">
+          <span>Move: mouse, W/S, ↑/↓ &nbsp;·&nbsp; Space: start / pause &nbsp;·&nbsp; R: restart &nbsp;·&nbsp; Mode, paddles &amp; theme in the dropdowns above &nbsp;·&nbsp; VS: P2 uses arrows or numpad</span>
+        </div>
+      </div>
     </div>
   </main>
   <footer id="footer">
@@ -27,6 +76,7 @@
     <button id="backtotop" class="small" type="button">Back to top</button>
   </footer>
   <script src="../../../docs/nav.js"></script>
+  <script src="game.js"></script>
   <script src="../../../docs/transition.js"></script>
 </body>
 </html>

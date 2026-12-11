@@ -3,3 +3,7 @@ _*.html
 *.log
 *.swp
 .DS_Store
+*.tmp
+Thumbs.db
+.vscode/
+.idea/

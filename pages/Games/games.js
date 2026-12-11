@@ -8,7 +8,7 @@
 (function () {
   var GAMES = [
     // name,     folder,   entry,        text,                                   cat
-    { name: "Pong", folder: "Pong", entry: "Pong.html", text: "The classic paddle duel - in development.", cat: "Coming soon" }
+    { name: "Pong", folder: "Pong", entry: "Pong.html", text: "The classic paddle duel - solo vs CPU or local two-player.", cat: "Arcade" }
   ];
 
   document.addEventListener("DOMContentLoaded", function () {

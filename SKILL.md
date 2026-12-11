@@ -205,7 +205,7 @@ Import checklist:
    ```
 
    - `cat` is free text; a new category appears automatically in first-use order (same as the links page). No other hub changes needed.
-   - The placeholder Pong (added before the game's files exist) follows the exact same shape — the hub links to `pages/Games/Pong/Pong.html`, which currently holds a "coming soon" page.
+   - Pong is integrated following exactly this shape (imported from its standalone project; its files keep their original names, and its styles are scoped to `#game`/`.game-wrap` so the shared CSS stays untouched).
 6. **Nested SKILL.md rule:** each game folder carries its own `SKILL.md` that documents how to develop *that game* (its own conventions, controls, state). It is **only** relevant when working on the game itself; site-wide work (the hub, nav, shared css, deploy) uses the root `SKILL.md` and does not need the nested one. If a game's nested SKILL.md and the root disagree, the root wins for anything outside the game folder.
 7. Games are self-contained static HTML/CSS/JS like everything else: relative paths only, no build step, no CDN.
 
