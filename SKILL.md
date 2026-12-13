@@ -1,4 +1,4 @@
-# SKILLS.md — how to work on this project
+# SKILL.md — how to work on this project
 
 Handoff skills/cheatsheet for anyone (human or agent) touching **handygold75.com**.
 If this file and the code disagree, the code wins — then fix this file.
@@ -26,6 +26,7 @@ If this file and the code disagree, the code wins — then fix this file.
 ├── docs/               # Shared, non-page files
 │   ├── style.css       # THE stylesheet — one shared file for all pages
 │   ├── nav.js          # Shared: sidebar toggle, active-page highlight, back-to-top
+│   ├── transition.js   # Shared: page in/out max-height animation (all pages include it after nav.js)
 │   ├── assets/         # Images, in subfolders named after the page that uses them
 │   │   ├── Contact/    # PNG icons: GitHub, Discord, Steam, YouTube, Twitch, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
@@ -36,13 +37,13 @@ If this file and the code disagree, the code wins — then fix this file.
 └── pages/              # All pages except index: one folder per page, named after the page
     ├── Links/          # links.html + links.js (data-driven grid, category fold state)
     ├── Contact/        # contact.html (static staggered rows)
-    ├── Spotify/        # spotify.html — placeholder; Stage 2 target (spotify.js goes here)
+    ├── Spotify/        # spotify.html (static; the §4.4 widget goes here when built)
     └── Games/          # games.html + games.js (hub, data-driven) + games.css
         ├── Pong/       # each game = one subfolder: <Name>.html (+ .css, .js)
         └── …           #   plus a nested SKILL.md (game-dev skill, see §4.6)
 ```
 
-Total codebase is ~1150 lines. Every page follows the same skeleton (copy from any existing page; paths shown for a page in `pages/<Name>/` — root pages use the same names without the `../../` prefix):
+The site itself (excluding the games) is ~1,200 lines; the Pong game adds ~1,250 more. Every page follows the same skeleton (copy from any existing page; paths shown for a page in `pages/<Name>/` — root pages use the same names without the `../../` prefix):
 
 ```html
 <body>
@@ -66,6 +67,7 @@ Total codebase is ~1150 lines. Every page follows the same skeleton (copy from a
   </footer>
   <script src="../../docs/nav.js"></script>
   <!-- page-specific script(s) after nav.js, from the page's own folder -->
+  <script src="../../docs/transition.js"></script>  <!-- shared page in/out animation; always last -->
 </body>
 ```
 
@@ -134,7 +136,7 @@ Edit the `LINKS` array at the top of `pages/Links/links.js` — that is the sing
 2. Fix the path prefixes: from a page folder `../../` = site root, `../../docs/` = shared css/js/assets, `../<Other>/` = sibling page. (`index.html` and `404.html` stay at root and use `docs/...` / `pages/...`.)
 3. Change `<title>` if desired and the `<h1>`.
 4. Add `<a class="nav" data-page="<name>.html" href="<relative href>">Label</a>` to **the sidebar of every page** (the sidebar block is duplicated per page — there is no shared include, by design). `data-page` is the bare lowercase filename; `nav.js` matches it against the last segment of the URL automatically.
-5. Page-specific JS: load after `../../docs/nav.js`, and keep it in the page's own folder.
+5. Page-specific JS: load after `../../docs/nav.js`, and keep it in the page's own folder. `docs/transition.js` stays the **last** script on every page (page in/out animation; the links page relies on its `hg75-page-in-done` event).
 
 ### 4.4 Spotify now-playing widget (Stage 2, target: `spotify.html`)
 
@@ -213,5 +215,5 @@ Import checklist:
 
 - The original site had URL bugs (e.g. `https:discordapp.com` missing slash); this rewrite uses corrected URLs — don't "restore" them.
 - The original was a Go/WASM SPA + self-hosted Go backend (Sonos, Tapo plugs, admin). **All of that is intentionally gone**: no Tapo, no admin, no user management, no Sonos-native API. Sonos state will surface only via the Spotify API (the Sonos box appears as the active Spotify device).
-- Owner's identity for any external references: handle **HandyGold75** everywhere; **current contact email: IZO@hg75.nl** (changed 2026). Note: `contact.html` still shows the old `IZO@HandyGold75.com` — the site itself gets updated in a separate task.
+- Owner's identity for any external references: handle **HandyGold75** everywhere; **current contact email: IZO@hg75.nl** (changed 2026). `contact.html` already uses it — do not use the old `IZO@HandyGold75.com` anywhere.
 - Do not add a build tool, task runner, or `node_modules`. "I need npm for X" is a stop signal: find the no-dependency equivalent.

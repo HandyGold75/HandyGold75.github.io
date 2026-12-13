@@ -14,12 +14,13 @@ Everything in this repo deploys directly via GitHub Pages: edit a file, commit, 
 ├── CNAME               # www.handygold75.com — do not touch
 ├── favicon.ico
 ├── .gitignore
+├── .nojekyll
 ├── docs/               # Shared, non-page files
 │   ├── style.css       # THE stylesheet — one shared file for all pages
 │   ├── nav.js          # Shared: sidebar toggle, active-page highlight, back-to-top
-│   ├── transition.js
+│   ├── transition.js   # Shared: page in/out animation (included on every page)
 │   ├── assets/         # Images, in subfolders named after the page that uses them
-│   │   ├── Contact/    # PNG icons: GitHub, Discord, Steam, YouTube, Twitch, Snapchat, Spotify, KSuite, Signal
+│   │   ├── Contact/    # PNG icons: GitHub, Discord, Steam, YouTube, Twitch, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
 │   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
 │   └── fonts/
@@ -28,9 +29,9 @@ Everything in this repo deploys directly via GitHub Pages: edit a file, commit, 
 └── pages/              # All pages except index: one folder per page, named after the page
     ├── Links/          # links.html + links.js (data-driven grid, category fold state)
     ├── Contact/        # contact.html (static staggered rows)
-    ├── Spotify/        # spotify.html
+    ├── Spotify/        # spotify.html (placeholder — widget coming)
     └── Games/          # games.html + games.js (hub, data-driven) + games.css
-        └── Pong/       # each game = one subfolder: <Name>.html (+ .css, .js)
+        └── Pong/       # each game = one subfolder: <Name>.html (+ .css, .js, own SKILL.md)
 ```
 
 ## Notes
