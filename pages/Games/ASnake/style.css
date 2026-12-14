@@ -1,0 +1,64 @@
+/* ---------- ASnake (pages/Games/ASnake/) ----------
+   Placeholder page for now (task: "New game ASnake" - the game itself
+   comes in a later task). Styles are scoped to .asnake-wrap / #asnake-stage
+   so nothing leaks into the shared site styles, and the stage box is ready
+   for the game (canvas + overlays) to drop into. */
+
+.asnake-wrap {
+  width: min(800px, 100%);
+  margin: 0 auto;
+  background: var(--bg, #0b0e14);
+  border: 1px solid var(--border, #232a3a);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+
+/* the stage is where the playfield will live; fixed aspect keeps the
+   placeholder proportional to the game (the terminal original is 2:1) */
+#asnake-stage {
+  position: relative;
+  border: 1px solid var(--border, #232a3a);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  background: var(--surface, #11151f);
+  aspect-ratio: 2 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.asnake-placeholder {
+  text-align: center;
+  padding: 1rem;
+  color: var(--text, #e8ecf4);
+}
+
+.asnake-placeholder h2 {
+  /* reset the shared site h2 look (box, blue text) - only the text stays */
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--accent, #4cc9f0);
+  font-size: 1.75rem;
+  letter-spacing: 0.2em;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.asnake-placeholder p {
+  color: var(--muted, #8b94a8);
+  max-width: 34em;
+  margin: 0 auto 0.75rem;
+}
+
+.asnake-notes {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  color: var(--muted, #8b94a8);
+  font-size: 0.85rem;
+}
+
+.asnake-notes li {
+  margin: 0.2rem 0;
+}
