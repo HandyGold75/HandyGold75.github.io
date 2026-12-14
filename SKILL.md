@@ -13,6 +13,7 @@ If this file and the code disagree, the code wins — then fix this file.
 - **Task claiming: mark a task `in_progress` before starting work on it.** This is the lock that prevents multiple agents from working on the same task at once — never start an unmarked task, and never touch a task someone else has marked `in_progress` (check it first; if it's stale/abandoned, confirm before taking it over).
 - **Commit after every task.** When a task is done, make exactly one git commit for it (see §4.5). **Never bundle multiple tasks in the same commit** — one task = one commit, so each task can be reverted in isolation. A dirty working tree is how changes are lost; never finish a task without committing (except when the task itself produces no file changes).
 - **Never force, never push, by default.** Work with **local commits only** — do not push to any remote unless specifically asked to. Never force-push or rewrite shared history unless explicitly approved by the user (state what would be lost and ask first).
+- **Every game page has its own skill file.** Each game folder `pages/Games/<Name>/` carries a nested `SKILL.md` that documents how to work on *that game* (its own conventions, controls, state). **Read that game's `SKILL.md` before starting any work on the game page** — do not start coding from the root file alone. (Details in §4.6.)
 
 ## 1. Project layout
 
@@ -208,7 +209,7 @@ Import checklist:
 
    - `cat` is free text; a new category appears automatically in first-use order (same as the links page). No other hub changes needed.
    - Pong is integrated following exactly this shape (imported from its standalone project; its files keep their original names, and its styles are scoped to `#game`/`.game-wrap` so the shared CSS stays untouched).
-6. **Nested SKILL.md rule:** each game folder carries its own `SKILL.md` that documents how to develop *that game* (its own conventions, controls, state). It is **only** relevant when working on the game itself; site-wide work (the hub, nav, shared css, deploy) uses the root `SKILL.md` and does not need the nested one. If a game's nested SKILL.md and the root disagree, the root wins for anything outside the game folder.
+6. **Nested SKILL.md rule:** every game folder carries its own `SKILL.md` that documents how to develop *that game* (its own conventions, controls, state). **Before starting any work on a game page, read that game's `SKILL.md` first** — the root file only tells you how the *site* works, not how *that game* works. The nested file is **only** relevant when working on the game itself; site-wide work (the hub, nav, shared css, deploy) uses the root `SKILL.md` and does not need the nested one. If a game's nested SKILL.md and the root disagree, the root wins for anything outside the game folder.
 7. Games are self-contained static HTML/CSS/JS like everything else: relative paths only, no build step, no CDN.
 
 ## 5. Gotchas / history
