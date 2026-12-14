@@ -1,19 +1,20 @@
 /* ---------- Pong (pages/Games/Pong/) ----------
    The game's styles are scoped to #game (the canvas) so they cannot leak
    into the shared site styles (docs/style.css), and vice versa. The default
-   theme ("midnight") sets the variables on #game; a chosen theme sets them
+   theme ("gold") sets the variables on #game; a chosen theme sets them
    inline on <html> (see applyTheme in game.js), which takes precedence.
+   The gold palette matches the site's default color scheme (root SKILL.md §2 / §4.7).
    The only element outside #game is the unlock toast, appended to <body>
    by game.js. */
 #game {
-  --bg: #0b0e14;
-  --surface: #11151f;
-  --border: #232a3a;
-  --text: #e8ecf4;
-  --muted: #8b94a8;
-  --accent: #4cc9f0;
-  --btn-text: #04121a;
-  --overlay: rgba(7, 9, 14, 0.72);
+  --bg: #111111;
+  --surface: #222222;
+  --border: #333333;
+  --text: #fbdf56;
+  --muted: #8888bb;
+  --accent: #5555ff;
+  --btn-text: #111111;
+  --overlay: rgba(10, 10, 10, 0.78);
 }
 
 /* the game lives inside the site's .content panel (#222); the wrap is the

@@ -537,7 +537,7 @@ function applyTheme(name) {
 // difficulty, or playing in game time (tracked between points). Items are
 // saved in localStorage and can be selected in the toolbar.
 const PADDLE_SKINS = {
-  classic: { label: "Classic", color: "#e8ecf4", glow: "rgba(232, 236, 244, 0.30)" },
+  classic: { label: "Classic", color: "#bbbbff", glow: "rgba(187, 187, 255, 0.30)" },
   neon: { label: "Neon", color: "#37ff8b", glow: "rgba(55, 255, 139, 0.45)" },
   ember: { label: "Ember", color: "#ff7a3c", glow: "rgba(255, 122, 60, 0.45)" },
   gold: { label: "Gold", color: "#ffd166", glow: "rgba(255, 209, 102, 0.50)" },
@@ -545,7 +545,7 @@ const PADDLE_SKINS = {
   rose: { label: "Rose", color: "#ff5d8f", glow: "rgba(255, 93, 143, 0.45)" },
 };
 const FIELD_SKINS = {
-  classic: { label: "Classic", bg: "#0d1119", net: "rgba(139, 148, 168, 0.35)" },
+  classic: { label: "Classic", bg: "#111111", net: "rgba(136, 136, 187, 0.35)" },
   ember: { label: "Ember", bg: "#1a0f0a", net: "rgba(255, 150, 90, 0.30)" },
   ocean: { label: "Ocean", bg: "#08131a", net: "rgba(90, 200, 235, 0.30)" },
   forest: { label: "Forest", bg: "#0a1410", net: "rgba(120, 220, 160, 0.30)" },
@@ -805,7 +805,7 @@ function draw() {
   ctx.setLineDash([]);
 
   // Midline circle accent
-  ctx.strokeStyle = "rgba(76, 201, 240, 0.12)";
+  ctx.strokeStyle = "rgba(85, 85, 255, 0.12)";
   ctx.beginPath();
   ctx.arc(W / 2, H / 2, 60, 0, Math.PI * 2);
   ctx.stroke();
@@ -814,7 +814,7 @@ function draw() {
   for (let i = 0; i < state.trail.length; i++) {
     const t = state.trail[i];
     const alpha = (i / state.trail.length) * 0.3;
-    ctx.fillStyle = `rgba(76, 201, 240, ${alpha})`;
+    ctx.fillStyle = `rgba(85, 85, 255, ${alpha})`;
     ctx.beginPath();
     ctx.arc(t.x, t.y, BALL_R * (0.4 + 0.6 * (i / state.trail.length)), 0, Math.PI * 2);
     ctx.fill();
@@ -833,14 +833,14 @@ function draw() {
 
   // Ball (skip while waiting for serve countdown)
   if (state.mode === STATE.PLAYING || state.mode === STATE.PAUSED) {
-    ctx.fillStyle = "#4cc9f0";
+    ctx.fillStyle = "#5555ff";
     ctx.beginPath();
     ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2);
     ctx.fill();
   } else if (state.mode === STATE.SERVE) {
     // Blinking "get ready" ball
     if (Math.floor(state.serveTimer / 8) % 2 === 0) {
-      ctx.fillStyle = "rgba(76, 201, 240, 0.6)";
+      ctx.fillStyle = "rgba(85, 85, 255, 0.6)";
       ctx.beginPath();
       ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2);
       ctx.fill();
@@ -897,7 +897,7 @@ themeSelect.addEventListener("change", () => {
 });
 
 applyDifficulty("medium");
-applyTheme("midnight");
+applyTheme("gold");
 
 loadCosmetics();
 buildCosmeticsUI();

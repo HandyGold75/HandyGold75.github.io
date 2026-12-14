@@ -66,15 +66,15 @@ Selector labelled **Mode** in the UI (internal key `#difficulty`). `DIFFICULTIES
 
 | Theme | Accent |
 |---|---|
-| midnight | cyan `#4cc9f0` (default) |
+| midnight | cyan `#4cc9f0` |
 | classic | near-black on light gray |
 | ember | orange `#ff7a3c` on dark brown |
 | ocean | teal `#2dd4bf` on dark blue |
-| gold | gold `#fbdf56` on near-black (palette from handygold75.com) |
+| gold | gold `#fbdf56` text / blue `#55f` accent on `#111` (**default**; palette from handygold75.com) |
 
 Note: themes restyle the page/overlay only. Field background and paddles in `draw()`
 use the selected **cosmetic skins** (next section) instead of fixed colors; the ball and
-trail keep their fixed cyan.
+trail keep their fixed site-scheme blue (`#55f`).
 
 ## 6. Cosmetics (unlockable paddles & fields)
 
@@ -88,7 +88,7 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 ## 7. Rendering (Canvas 2D)
 
-- Field bg + net colors come from the selected field skin; player paddle uses its skin color with a glow shadow.
+- Field bg + net colors come from the selected field skin; player paddle uses its skin color with a glow shadow. The **classic** skins (the defaults) use the site's default color scheme — field `#111`, net `#88b`, paddle `#bff`, ball/trail `#55f` (the gold theme, see §5).
 - Dashed center net + faint center-circle accent (radius 60).
 - Fading ball trail (last 14 positions, shrinking and alpha-faded).
 - Blinking ball during the serve countdown; hidden while paused/ready except the blink.
