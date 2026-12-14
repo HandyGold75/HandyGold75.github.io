@@ -212,6 +212,21 @@ Import checklist:
 6. **Nested SKILL.md rule:** every game folder carries its own `SKILL.md` that documents how to develop *that game* (its own conventions, controls, state). **Before starting any work on a game page, read that game's `SKILL.md` first** — the root file only tells you how the *site* works, not how *that game* works. The nested file is **only** relevant when working on the game itself; site-wide work (the hub, nav, shared css, deploy) uses the root `SKILL.md` and does not need the nested one. If a game's nested SKILL.md and the root disagree, the root wins for anything outside the game folder.
 7. Games are self-contained static HTML/CSS/JS like everything else: relative paths only, no build step, no CDN.
 
+### 4.7 Theming a new game
+
+New games — when importing or building them — are themed with the site's **default color scheme** (the §2 palette), not their own palette:
+
+| Role | Color |
+|---|---|
+| background (page / field) | `#111` |
+| surfaces / panels | `#222`, `#191919`, `#202020`, `#1F1F1F` |
+| accent (buttons, highlights) | `#55f` |
+| light text | `#bff` |
+| muted text | `#88b` |
+| yellow — headings, glows, highlights | `#fbdf56` (darker `#dbbf36`) |
+
+The game's own elements take their default colors from the same scheme too: field/background, ball or marker, paddles or player, net or grid — all drawn from the colors above (Pong's classic paddle/field skins and ball/trail colors are the reference). If a game has a theme selector, its default theme must render this scheme — Pong's **gold** theme is the reference (its palette is lifted straight from the site) — and its default field/paddle/ball colors must match it. Do not introduce new palettes; web fonts and CDNs remain out (§2).
+
 ## 5. Gotchas / history
 
 - The original site had URL bugs (e.g. `https:discordapp.com` missing slash); this rewrite uses corrected URLs — don't "restore" them.
