@@ -8,7 +8,7 @@ root `SKILL.md` §0).
 `game.js` the game (one IIFE), `style.css` the scoped styles, and
 `asnake-test.js` a deterministic node test harness (`node asnake-test.js`).
 Multiplayer is not implemented yet — the core stays network-ready for a
-later P2P module (see §4). Keep this file in sync as the game changes.
+later P2P module (plan in §7). Keep this file in sync as the game changes.
 
 ## Before you work on a task
 
@@ -53,10 +53,11 @@ square (2:1 aspect ratio kept from the terminal: `cols = 2 × rows` feel).
 | TPS | 30 | internal logic ticks per second |
 | FPS | 60 | render rate (or lock render to TPS) |
 
-**Multiplayer** is deliberately *not* implemented yet. The original is
-server-authoritative over TCP pools (see §3); the web version will later do
-it **peer-to-peer** — so the game core must stay network-ready: single
-`update()` step function, serializable state, no global mutable mess.
+**Multiplayer** is deliberately *not* implemented yet (plan in §7). The
+original is server-authoritative over TCP pools (see §3); the web version
+will later do it **peer-to-peer** — so the game core must stay network-
+ready: single `tick()` step function, serializable state, no global
+mutable mess.
 
 ## 2. Controls (target, from the original key binds)
 
@@ -131,7 +132,7 @@ on each change; clients render state, send `dir\n`.
   the loop, peers send `{dir}`). `game.js` already reads
   `state.players[id]` for the local player id (`localId = "0"`) and renders
   every player (non-local snakes in gray) — never hardcode a single
-  player; keep `tick()` pure w.r.t. `state` + `settings`.
+  player; keep `tick()` pure w.r.t. `state` + `settings`. Full plan in §7.
 
 ## 5. Tunables
 
@@ -148,3 +149,79 @@ game actually runs; the menu defaults 3/1 are what the menu pre-fills).
 - Parity checks vs the original: wrap at all 4 walls; no 180° reverse in
   one tick; growth = exactly +1 cell per pea; +1 indicator ~1 s; pea count
   never exceeds Spawn Limit; game over only on own body.
+
+## 7. Multiplayer plan (P2P) — next task, not started yet
+
+Goal: same gameplay, 2–4 players over **WebRTC data channels**,
+**host-authoritative** — a direct mirror of the Go server's architecture
+(§3). The site stays fully static: there is **no signaling server**, so
+the WebRTC handshake exchange is manual (copy/paste). If a signaling
+service is ever approved, that is the only part of this plan that changes.
+
+**Roles (mirrors the Go server/client split):**
+- **Host** = the Go server: runs the loop (this `tick()`), owns all state,
+  spawns peas, checks game over; broadcasts the **full `state`** every
+  tick (Go broadcasts the full `GameState` JSON on each change — no
+  diffs, no interpolation; the game is tick-quantized, same as the
+  original, so a peer's worst case is one late tick).
+- **Peers** = the Go clients: send only their own input — one message per
+  keypress, `{"type":"dir","dir":"up|down|left|right"}` (Go: a `dir\n`
+  line); they replace their local `state` with what the host sends and
+  render. Peers never run the logic.
+- **Player ids:** host is `"0"` (already the default `localId`); each join
+  gets `"1"`, `"2"`, … up to `maxClients` (Go default 4). `localId` is the
+  only per-view constant — each view reads `state.players[localId]` for
+  its own snake.
+
+**Session flow (mirrors Go's `server.go` handshake/queue):**
+1. Host switches the toolbar mode to **Multi** (new mode, like Go's TUI
+   menu SinglePlayer/MultiPlayer) and gets a **join code**.
+2. A peer pastes the code in the same UI. The exchange is one
+   copy/paste round-trip: the host copies an **offer** string (base64 SDP),
+   the peer pastes it back and returns an **answer** string — like Go's
+   `Join`/`Accept`/`waiting` handshake, over the user's clipboard instead
+   of TCP.
+3. Host queues the peer (Go: 1-minute queue or the 2nd player starts) →
+   everyone goes to `phase: "playing"`. Seed settings per Go's per-pool
+   parity for N players: `SpawnDelay = max(1, 5-N)`, `SpawnLimit = 4N`,
+   `SpawnCount = 2N`; Go also forces a 50×50 grid in multiplayer — decide
+   then whether P2P keeps 80×40 or follows that.
+4. **Disconnect:** the host drops (or respawns) the player's snake, the
+   peer shows a "connection lost" overlay, the host can restart the game
+   for everyone (full-state broadcast makes a restart trivial).
+
+**Wire protocol (JSON, both directions):**
+- peer → host: `{"type":"dir","dir":"up"}` — input only.
+- host → peer: `{"type":"state","tick":n,"state":{...}}` — the full
+  serializable `state` from §4, one broadcast per tick (30/s, ~1–2 KB
+  with small tails).
+- Everything else (restart, quit) is a host-originated state change, not
+  a separate message type.
+
+**What `game.js` must keep true (already true; the plan depends on it):**
+- `tick()` is a **pure function of `state` + `settings`** — the host calls
+  it, peers never do; no host-only globals.
+- All player handling goes through `state.players[id]`; rendering already
+  loops **all** players (non-local snakes in gray) — a peer view just tints
+  its own snake via the same `id === localId` check with its own id.
+- `phase: "over"` currently keys off the **local** player's death
+  (`id === localId`); multiplayer keeps that rule per view (a peer's view
+  freezes when *its* snake dies — `isGameOver` is already per-player) —
+  while the host's loop keeps running for the others.
+- `window.__asnake` is the seam: the P2P module wraps it (start/phase
+  control + input handling), it does not rewrite the core.
+
+**UI additions (Pong-style, gold theme §4.7):**
+- Toolbar: mode select (Single / Multi) + join-code field in Multi.
+- Overlays: show-code / paste-code screens, "waiting for players" (Go's
+  `waiting`), connection-lost.
+- Stats bar: per-player lengths (Go shows the local player's tail; in
+  Multi show all players' lengths, local first).
+
+**Testing (extend `asnake-test.js`, same style — drive the real game.js):**
+- Deterministic 2-player tick: seed `state.players["0"]` and
+  `players["1"]` with different dirs, run ticks — both move/wrap/eat,
+  each can die independently, pea cycle unaffected.
+- Wire round-trip: `JSON.stringify(state)` → rehydrate into a second copy
+  of the game with a different `localId` → confirm it renders the full
+  world (no host-only globals; the peer view is just another `localId`).
