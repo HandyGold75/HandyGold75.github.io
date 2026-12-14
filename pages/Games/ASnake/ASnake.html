@@ -20,19 +20,41 @@
   <main id="mainpage">
     <div class="content">
       <h1>ASnake</h1>
-      <p>Another game of Snake — a browser reimplementation of the terminal original.</p>
+      <p>Another game of Snake - eat the peas, wrap through the walls, don't hit your own tail.</p>
       <div class="game-wrap asnake-wrap">
-        <div class="asnake-stage" id="asnake-stage" aria-live="polite">
-          <div class="asnake-placeholder">
-            <h2>Coming soon</h2>
-            <p>The game is under construction — it will be rebuilt from the
-               terminal original in plain HTML, CSS and JS.</p>
-            <ul class="asnake-notes">
-              <li>One snake, walling it in with its own tail.</li>
-              <li>Peas to eat, a grid to wrap around.</li>
-              <li>Tunable speed and pea spawning — once it's here.</li>
-            </ul>
+        <div class="toolbar">
+          <label class="select-label" for="set-speed">Speed</label>
+          <input type="number" id="set-speed" class="toolbar-number" min="1" max="99" value="5">
+          <label class="select-label" for="set-spawn-delay">Pea rate</label>
+          <input type="number" id="set-spawn-delay" class="toolbar-number" min="1" max="60" value="5">
+          <label class="select-label" for="set-spawn-limit">Pea cap</label>
+          <input type="number" id="set-spawn-limit" class="toolbar-number" min="1" max="50" value="4">
+          <label class="select-label" for="set-spawn-count">Start peas</label>
+          <input type="number" id="set-spawn-count" class="toolbar-number" min="1" max="20" value="2">
+          <span class="toolbar-hint">speed &amp; pea rate apply live</span>
+        </div>
+
+        <div class="statsbar" id="statsbar">
+          <span class="stat"><span class="stat-label">Time</span> <span id="stat-time">00:00:00.000</span></span>
+          <span class="stat"><span class="stat-label">Peas</span> <span id="stat-peas">0</span></span>
+          <span class="stat"><span class="stat-label">Size</span> <span id="stat-size">80x40</span></span>
+          <span class="stat"><span class="stat-label">FPS</span> <span id="stat-fps">0</span></span>
+          <span class="stat"><span class="stat-label">TPS</span> <span id="stat-tps">30</span></span>
+        </div>
+
+        <div class="canvas-shell">
+          <canvas id="game" width="960" height="480"></canvas>
+          <div class="overlay" id="overlay">
+            <div class="overlay-content">
+              <h2 class="overlay-title" id="overlay-title">ASNAKE</h2>
+              <p class="overlay-text" id="overlay-text"></p>
+              <button class="btn" id="start-btn">Start</button>
+            </div>
           </div>
+        </div>
+
+        <div class="controls-hint">
+          Move: WASD / HJKL / Arrows &nbsp;-&nbsp; Space or P: start / pause &nbsp;-&nbsp; R: restart &nbsp;-&nbsp; speed &amp; pea spawning in the toolbar
         </div>
       </div>
     </div>
@@ -42,6 +64,7 @@
     <button id="backtotop" class="small" type="button">Back to top</button>
   </footer>
   <script src="../../../docs/nav.js"></script>
+  <script src="game.js"></script>
   <script src="../../../docs/transition.js"></script>
 </body>
 </html>

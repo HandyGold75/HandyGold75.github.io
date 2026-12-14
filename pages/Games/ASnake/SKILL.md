@@ -4,9 +4,11 @@ How to work on the ASnake game page (`pages/Games/ASnake/`). Plain
 HTML/CSS/JS — no frameworks, no build step, no dependencies (site-wide rule,
 root `SKILL.md` §0).
 
-**Status:** the game itself is not implemented yet — `ASnake.html` is a
-placeholder ("Coming soon"). The reimplementation is planned as a follow-up
-task; this file is the spec for it, so keep it in sync as the game lands.
+**Status:** implemented (task 59). `ASnake.html` is the game page,
+`game.js` the game (one IIFE), `style.css` the scoped styles, and
+`asnake-test.js` a deterministic node test harness (`node asnake-test.js`).
+Multiplayer is not implemented yet — the core stays network-ready for a
+later P2P module (see §4). Keep this file in sync as the game changes.
 
 ## Before you work on a task
 
@@ -26,8 +28,10 @@ square (2:1 aspect ratio kept from the terminal: `cols = 2 × rows` feel).
   right. The snake has no initial tail.
 - Eating a **pea** (yellow) grows the tail by 1 cell and lights the **+1**
   indicator (green, rendered as a 5×7 block font at cell (2,2) and (8,2) in
-  the original; the web version shows a small "+1" text instead, top-left
-  area). The indicator turns off again after 1 s (`PlusOneDelay` × TPS ticks).
+  the original; the web version shows a small "+1" text instead, one cell in
+  from the top-left corner). The indicator turns off again after 1 s
+  (`PlusOneDelay` × TPS ticks) — and, like the original, keeps decaying even
+  after game over, since the Go check runs at the top of the loop.
 - The snake **wraps** through the walls (left edge → right edge, etc.); the
   border is a 1-cell wall (black `██`).
 - **Game over** when the head's next cell is already occupied by the snake
@@ -94,37 +98,40 @@ of up to N clients (default 4); forced 50×50 grid; per-pool config:
 queue (or 2 players) before start; server broadcasts full `GameState` JSON
 on each change; clients render state, send `dir\n`.
 
-## 4. Web implementation plan (the task-59 shape)
+## 4. Web implementation (as built; the task-59 shape)
 
 - **Files:** `ASnake.html` (entry, site skeleton + nav), `game.js` (all
-  game logic, one IIFE), `style.css` (scoped to `.asnake-wrap` /
-  `#asnake-stage`). No other files.
-- **Grid:** `cols × rows` cells (target ~72×36 on a 1080px stage → cell
-  size from canvas; keep 2:1). Border cells = wall; playable area is the
-  inner rectangle.
-- **State object** (serializable, network-ready): `{ players: [{id, crd,
-  dir, curDir, tail: [[x,y]...], isGameOver}], peas: [[x,y]...],
-  plusOne: {active, ticksLeft}, tick, config: {...} }`.
-- **Loop:** fixed TPS (default 30, option-adjustable) via
-  `requestAnimationFrame` + accumulator (Pong-style `dt` clamping is fine
-  here too, but logic steps must be exactly 1/tick — no dt-scaled physics,
-  the game is grid-based).
-- **Rendering:** one canvas; redraw grid each render frame (or dirty cells
-  — grid is small, full redraw at 60 fps is cheap). Colors follow the
-  original object palette: empty `#0b0e14`-ish, wall dark gray/black, pea
-  yellow, snake white, +1 green, "Game Over"/"Paused" red (warning).
-- **Options UI:** toolbar (like Pong) with the §1 table: Speed, Spawn
-  Delay, Spawn Limit, Spawn Count, TPS/FPS — applied live where sensible
-  (speed & spawn delay mid-game; count/limit at restart), persisted to
-  `localStorage["hg75_asnake_settings"]` (site `hg75_` prefix).
-- **Stats bar:** mirror the original: `Time  Peas (tail length)  Size CxR
-  FPS TPS` as a thin bar under/over the canvas.
-- **Multiplayer (later, P2P):** `update(state, input)` must be pure w.r.t.
-  one state object; a future module owns the transport (WebRTC data
-  channels, host-authoritative like the Go server: host runs the loop,
-  peers send `{dir}`). Design `game.js` so the loop reads
-  `state.players[id]` for the local player id (default `"0"`) — never
-  hardcode a single player.
+  game logic, one IIFE), `style.css` (scoped to `.asnake-wrap`),
+  `asnake-test.js` (node test harness, not shipped logic). No other files.
+- **Grid:** `80 × 40` cells at 12 px/cell (960×480 canvas, crisp 2:1).
+  Border cells = wall; playable area is the inner rectangle.
+- **Theme:** the site's default color scheme (root `SKILL.md` §4.7; Pong's
+  gold is the reference) — `#111` bg, `#222` panels, `#55f` accent,
+  `#fbdf56` peas/heading, `#88b` muted, white snake, green `+1`.
+- **State object** (serializable, network-ready): `state` = `{ phase,
+  players: {id -> {crd, dir, curDir, tail, isGameOver}}, peas: [[x,y]...],
+  plusOneTicks, tick, startTime, gameOverAt }`; settings persist to
+  `localStorage["hg75_asnake_settings"]`. Inspect via the `window.__asnake`
+  dev hook.
+- **Loop:** fixed TPS (30) via `requestAnimationFrame` + accumulator, clamped
+  to 8 ticks on tab switches; logic steps are exactly 1 tick — no dt-scaled
+  physics, the game is grid-based.
+- **Rendering:** one canvas, full redraw each frame (grid is small, cheap).
+- **Game-over freeze:** on `phase === "over"` the loop keeps ticking (the
+  `+1` still decays, Go parity) but movement and the pea cycle stop —
+  the world is frozen behind the overlay.
+- **Options UI:** toolbar (like Pong): Speed, Spawn Delay ("pea rate"),
+  Spawn Limit ("pea cap"), Spawn Count ("start peas") — speed & spawn
+  delay apply live, limit from the next spawn, count at the next start;
+  persisted to `localStorage["hg75_asnake_settings"]` (site `hg75_` prefix).
+- **Stats bar:** mirror of the original: `Time  Peas (tail length)  Size
+  80x40  FPS  TPS` as a thin bar above the canvas.
+- **Multiplayer (later, P2P):** a future module owns the transport
+  (WebRTC data channels, host-authoritative like the Go server: host runs
+  the loop, peers send `{dir}`). `game.js` already reads
+  `state.players[id]` for the local player id (`localId = "0"`) and renders
+  every player (non-local snakes in gray) — never hardcode a single
+  player; keep `tick()` pure w.r.t. `state` + `settings`.
 
 ## 5. Tunables
 

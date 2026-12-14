@@ -1,0 +1,207 @@
+// Deterministic test harness for pages/Games/ASnake/game.js.
+// Stubs just enough DOM to load the real file, then drives its real logic
+// (state, loop, keydown handler) through the window.__asnake dev hook.
+// Run: node asnake-test.js
+"use strict";
+const fs = require("fs");
+const path = require("path");
+
+// ---- minimal DOM stubs the game touches ----
+function makeEl() {
+  return {
+    style: {},
+    classList: {
+      _s: new Set(),
+      add(c) { this._s.add(c); },
+      remove(c) { this._s.delete(c); },
+      contains(c) { return this._s.has(c); }
+    },
+    listeners: {},
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    focus() {},
+    textContent: "",
+    innerHTML: "",
+    value: "5",
+    onclick: null
+  };
+}
+const els = {};
+function elById(id) { if (!els[id]) els[id] = makeEl(); return els[id]; }
+
+const ctxStub = new Proxy({}, { get: (t, p) => t[p] || function () {} });
+
+const keydownHandlers = [];
+const document = {
+  addEventListener(t, f) {
+    if (t === "DOMContentLoaded") document._domReady = f;
+    else if (t === "keydown") keydownHandlers.push(f);
+  },
+  getElementById: elById,
+  querySelector: () => makeEl(),
+  hidden: false
+};
+const canvas = elById("game");
+canvas.getContext = () => ctxStub;
+
+let rafCb = null;
+const window = {
+  addEventListener() {},
+  requestAnimationFrame: (cb) => { rafCb = cb; return 1; }
+};
+let virtualNow = 0;
+const performance = { now: () => virtualNow };
+const localStorage = {
+  _d: {},
+  getItem(k) { return this._d[k] || null; },
+  setItem(k, v) { this._d[k] = v; },
+  removeItem(k) { delete this._d[k]; }
+};
+
+// ---- load the real game file ----
+const gameDir = __dirname;
+const src = fs.readFileSync(path.join(gameDir, "game.js"), "utf8");
+const fn = new Function("window", "document", "performance", "localStorage", "requestAnimationFrame",
+  src + "\n;return window.__asnake;");
+const api = fn(window, document, performance, localStorage, window.requestAnimationFrame);
+if (!api) { console.log("FAIL: dev hook missing"); process.exit(1); }
+
+// run the real DOMContentLoaded init
+document._domReady();
+
+// ---- drive the real rAF loop ----
+function pump(ms, step) {
+  // 34ms frames -> each frame carries exactly one 33.33ms tick (deterministic)
+  step = step || 34;
+  let t = 0;
+  while (t < ms) {
+    virtualNow += step;
+    t += step;
+    const cb = rafCb;
+    rafCb = null;
+    cb(virtualNow);
+  }
+}
+
+// drive the real keydown handler (as the browser would)
+function key(code) {
+  const ev = { code: code, preventDefault() {} };
+  keydownHandlers.forEach(f => f(ev));
+}
+
+let pass = 0, fail = 0;
+function check(name, cond) {
+  if (cond) { pass++; console.log("  ok   " + name); }
+  else { fail++; console.log("  FAIL " + name); }
+}
+
+console.log("== ASnake deterministic tests (real game.js) ==");
+
+// --- 1: fresh start ---
+api.start();
+let st = api.state();
+check("phase 'playing' after start", st.phase === "playing");
+check("single local player '0'", Object.keys(st.players).length === 1 && !!st.players["0"]);
+check("head at center (40,20)", st.players["0"].crd[0] === 40 && st.players["0"].crd[1] === 20);
+check("start peas present", st.peas.length === 2);
+check("fresh snake has no tail", st.players["0"].tail.length === 0);
+
+// --- 2: eat -> grow exactly 1, pea consumed, +1 lit ---
+st.peas = st.peas.filter(p => p[1] !== 20);   // clear any start peas on the snake's row
+st.peas.push([41, 20]);                       // pea directly in front
+st.players["0"].dir = "right";
+st.players["0"].curDir = "right";
+pump(230);                                     // speed 5 -> 1 cell per 6 ticks -> 1 move in ~200ms
+st = api.state();
+check("pea consumed", !st.peas.some(p => p[0] === 41 && p[1] === 20));
+check("head at (41,20)", st.players["0"].crd[0] === 41 && st.players["0"].crd[1] === 20);
+check("grew by exactly 1", st.players["0"].tail.length === 1);
+check("old head kept as first tail cell", st.players["0"].tail[0][0] === 40 && st.players["0"].tail[0][1] === 20);
+check("+1 indicator lit after eating", st.plusOneTicks > 0);
+
+// --- 3: +1 decays after ~1 s ---
+pump(1500);
+st = api.state();
+check("+1 cleared after ~1s", st.plusOneTicks === 0);
+
+// --- 4: 180-degree reversal blocked via the real keydown handler ---
+api.start();
+st = api.state();
+st.players["0"].tail.push([39, 20]);          // a tail so the guard engages
+key("KeyA");                                   // left = reverse of curDir 'right'
+st = api.state();
+check("180-deg reversal blocked (dir stays right)", st.players["0"].dir === "right");
+key("KeyW");                                   // up is a legal turn
+st = api.state();
+check("90-deg turn allowed (dir up)", st.players["0"].dir === "up");
+
+// --- 5: self-collision -> game over, head snaps back ---
+api.start();
+st = api.state();
+st.players["0"].crd = [40, 20];
+st.players["0"].dir = "right";
+st.players["0"].curDir = "right";
+st.players["0"].tail = [[41, 20], [42, 20], [43, 20]];  // own body in front
+pump(300);                                     // one movement step
+st = api.state();
+check("self-collision sets isGameOver", st.players["0"].isGameOver === true);
+check("phase 'over'", st.phase === "over");
+check("head snapped back to (40,20) on death", st.players["0"].crd[0] === 40 && st.players["0"].crd[1] === 20);
+
+// --- 6: wrap through the right wall ---
+api.start();
+st = api.state();
+st.players["0"].crd = [78, 20];               // rightmost playable column
+st.players["0"].dir = "right";
+st.players["0"].curDir = "right";
+pump(300);
+st = api.state();
+check("wraps right wall -> col 1", st.players["0"].crd[0] === 1);
+
+// --- 7: wrap through the top wall ---
+// note: test 6 left dir 'right'; set both crd AND dir fresh here
+api.start();
+st = api.state();
+st.players["0"].crd = [40, 1];
+st.players["0"].dir = "up";
+st.players["0"].curDir = "up";
+pump(300);
+st = api.state();
+check("wraps top wall -> row 38 (innermost top row)", st.players["0"].crd[1] === 38);
+
+// --- 8: pea spawn limit respected ---
+api.start();
+st = api.state();
+st.peas.length = 0;
+// force the spawn branch: with spawnDelay 5 -> every 150 ticks
+// instead of waiting, simulate by pumping a long time and checking the cap
+let over = 0;
+for (let i = 0; i < 20; i++) {
+  pump(10000); // ~5 pea cycles each
+  st = api.state();
+  if (st.peas.length > 4) over++;
+}
+check("pea count never exceeds the limit (4)", over === 0 && st.peas.length <= 4);
+
+// --- 9: after game over the world freezes (Go parity: the loop idles) ---
+api.start();
+st = api.state();
+st.players["0"].crd = [40, 20];
+st.players["0"].dir = "right";
+st.players["0"].curDir = "right";
+st.players["0"].tail = [[41, 20], [42, 20], [43, 20]];
+pump(300);                                   // collides -> over
+st = api.state();
+check("game over reached", st.phase === "over");
+const peasAtOver = st.peas.length;
+st.plusOneTicks = 30;                        // force the indicator on
+pump(500);                                    // a few over-phase ticks
+st = api.state();
+check("+1 still decays during game over", st.plusOneTicks < 30);
+check("head frozen after game over", st.players["0"].crd[0] === 40 && st.players["0"].crd[1] === 20);
+check("no new peas spawn after game over", st.peas.length === peasAtOver);
+pump(1500);
+st = api.state();
+check("+1 fully cleared by the time the loop would stop", st.plusOneTicks === 0);
+
+console.log("== " + pass + " passed, " + fail + " failed ==");
+process.exit(fail === 0 ? 0 : 1);

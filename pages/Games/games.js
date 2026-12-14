@@ -9,7 +9,7 @@
   var GAMES = [
     // name,     folder,   entry,        text,                                   cat
     { name: "Pong", folder: "Pong", entry: "Pong.html", text: "The classic paddle duel - solo vs CPU or local two-player.", cat: "Arcade" },
-    { name: "ASnake", folder: "ASnake", entry: "ASnake.html", text: "Another game of Snake - the terminal classic, rebuilt for the browser. (in development)", cat: "Arcade" }
+    { name: "ASnake", folder: "ASnake", entry: "ASnake.html", text: "Another game of Snake - eat the peas, wrap through the walls, don't hit your own tail.", cat: "Arcade" }
   ];
 
   document.addEventListener("DOMContentLoaded", function () {

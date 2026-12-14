@@ -1,0 +1,465 @@
+// ASnake - browser reimplementation of the terminal game (github.com/HandyGold75/ASnake).
+// See SKILL.md (this folder) for the gameplay spec; the root SKILL.md for site rules.
+//
+// Design: one serializable `state` + `tick(state)` so a future P2P multiplayer
+// can drive the same core (host runs the loop, peers send a direction).
+// Grid-based: exactly 1 logic step per tick (TPS), rendering on rAF.
+
+(function () {
+  // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
+  var GRID_W = 80, GRID_H = 40;   // cells; 2:1 like the terminal (2 chars per cell)
+  var TPS = 30;                    // fixed logic rate (the Go default)
+  var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
+  var PLUS_ONE_TICKS = 30;         // the "+1" indicator stays up for ~1 s
+  var DEFAULTS = {
+    speed: 5,          // snake steps per TPS window (Go: updateFramePlayer = TPS / speed)
+    spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks)
+    spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
+    spawnCount: 2      // peas present at start (Go: PeaStartCount)
+  };
+  var STORE_KEY = "hg75_asnake_settings";
+  var DIRS = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
+  var DIR_ANTI = { up: "down", right: "left", down: "up", left: "right" };
+  var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "spawnCount"];
+
+  // ---------- settings (persisted; speed/spawnDelay apply live, the rest at start) ----------
+  function loadSettings() {
+    var s = {
+      speed: DEFAULTS.speed,
+      spawnDelay: DEFAULTS.spawnDelay,
+      spawnLimit: DEFAULTS.spawnLimit,
+      spawnCount: DEFAULTS.spawnCount
+    };
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        OPTION_KEYS.forEach(function (k) {
+          var v = parseInt(p[k], 10);
+          if (isFinite(v) && v >= 0 && v <= 99999) s[k] = v;
+        });
+      }
+    } catch (e) { /* private mode - defaults */ }
+    return s;
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
+  }
+
+  var settings = loadSettings();
+
+  // ---------- game state (serializable; the multiplayer-ready core) ----------
+  var state;      // { phase, players, peas, plusOneTicks, tick, startTime, gameOverAt }
+  var acc = 0;    // ms accumulator for the fixed-tick loop
+  var localId = "0";
+
+  function newPlayer(x, y) {
+    return { crd: [x, y], dir: "right", curDir: "right", tail: [], isGameOver: false };
+  }
+
+  function freshState() {
+    return {
+      phase: "ready",            // ready | playing | paused | over
+      players: {},               // id -> player (multiplayer: more than one)
+      peas: [],                  // [[x,y], ...]
+      plusOneTicks: 0,           // ticks left on the +1 indicator
+      tick: 0,
+      startTime: 0,              // ms (performance.now) when play began
+      gameOverAt: 0
+    };
+  }
+
+  function resetGame() {
+    state = freshState();
+    state.players[localId] = newPlayer(Math.floor(GRID_W / 2), Math.floor(GRID_H / 2));
+    state.startTime = performance.now();
+    acc = 0;
+    showOverlay("ready");
+  }
+
+  function startGame() {
+    resetGame();
+    state.phase = "playing";
+    state.startTime = performance.now();
+    var n = Math.max(1, settings.spawnCount); // 0 means "no start peas" (Go allows 0)
+    for (var i = 0; i < n; i++) spawnPea();
+    hideOverlay();
+  }
+
+  // ---------- grid helpers (walls are wrap points, not cells; body = snake occupancy) ----------
+  function bodySet(p) {
+    var set = {};
+    set[p.crd[0] + "," + p.crd[1]] = true;
+    for (var i = 0; i < p.tail.length; i++) {
+      set[p.tail[i][0] + "," + p.tail[i][1]] = true;
+    }
+    return set;
+  }
+
+  function spawnPea() {
+    // same shape as the Go SpawnPea: up to 100 random tries for an empty cell
+    for (var i = 0; i < 100; i++) {
+      var x = 1 + Math.floor(Math.random() * (GRID_W - 2));
+      var y = 1 + Math.floor(Math.random() * (GRID_H - 2));
+      var key = x + "," + y;
+      var taken = false;
+      for (var id in state.players) {
+        if (bodySet(state.players[id])[key]) { taken = true; break; }
+      }
+      if (taken) continue;
+      for (var j = 0; j < state.peas.length; j++) {
+        if (state.peas[j][0] === x && state.peas[j][1] === y) { taken = true; break; }
+      }
+      if (taken) continue;
+      state.peas.push([x, y]);
+      return;
+    }
+  }
+
+  // one logic step for one player; mirrors game.UpdatePlayer from the Go version
+  function updatePlayer(id) {
+    var p = state.players[id];
+    if (p.isGameOver) return;
+
+    // collision set = the OLD body (head + tail). Go parity: the check reads
+    // the screen before the tail tip is vacated, so moving onto the cell the
+    // tail is about to leave also kills.
+    var old = [p.crd[0], p.crd[1]];
+    var body = {};
+    body[old[0] + "," + old[1]] = true;
+    for (var i = 0; i < p.tail.length; i++) {
+      body[p.tail[i][0] + "," + p.tail[i][1]] = true;
+    }
+
+    var d = DIRS[p.dir];
+    p.crd[0] += d[0];
+    p.crd[1] += d[1];
+    p.curDir = p.dir;
+
+    // wrap through the walls (Go parity: moving onto a wall cell teleports
+    // one cell inside the opposite edge - x<=0 -> CurX-1, x>=CurX -> 1)
+    if (p.crd[0] <= 0) p.crd[0] = GRID_W - 2;
+    else if (p.crd[0] >= GRID_W - 1) p.crd[0] = 1;
+    if (p.crd[1] <= 0) p.crd[1] = GRID_H - 2;
+    else if (p.crd[1] >= GRID_H - 1) p.crd[1] = 1;
+
+    var atHead = p.crd[0] + "," + p.crd[1];
+
+    if (body[atHead]) {                    // hit own body -> game over (head stays put)
+      p.crd = old;
+      p.isGameOver = true;
+      state.gameOverAt = performance.now();
+      if (id === localId) state.phase = "over";
+      showOverlay("over");
+      return;
+    }
+
+    var ate = false;
+    for (var i = state.peas.length - 1; i >= 0; i--) {
+      if (state.peas[i][0] === p.crd[0] && state.peas[i][1] === p.crd[1]) {
+        state.peas.splice(i, 1);
+        ate = true;
+        break;
+      }
+    }
+
+    if (ate) {
+      p.tail.push(old);                    // grow by exactly one cell
+      state.plusOneTicks = PLUS_ONE_TICKS;
+    } else if (p.tail.length > 0) {
+      p.tail.push(old);                    // slide the tail
+      p.tail.shift();
+    }
+  }
+
+  function tick() {
+    state.tick++;
+
+    // Go parity: the +1 decay check runs at the top of the loop, so it keeps
+    // ticking even after game over; movement and the pea cycle stop.
+    if (state.plusOneTicks > 0) state.plusOneTicks--;
+
+    if (state.phase === "over") return;
+
+    // player movement cadence: every max(1, TPS / speed) ticks (Go: updateFramePlayer)
+    var framePlayer = Math.max(1, Math.round(TPS / Math.max(1, settings.speed)));
+    if (state.tick % framePlayer === 0) {
+      for (var id in state.players) updatePlayer(id);
+    }
+
+    // pea cycle: every max(1, spawnDelay * TPS) ticks (Go: updateFramePea)
+    if (settings.spawnDelay > 0) {
+      var framePea = Math.max(1, settings.spawnDelay * TPS);
+      if (state.tick % framePea === 0) {
+        // prune peas that are no longer on the grid (eaten)
+        for (var k = state.peas.length - 1; k >= 0; k--) {
+          var pc = state.peas[k];
+          var gone = false;
+          for (var pid in state.players) {
+            if (bodySet(state.players[pid])[pc[0] + "," + pc[1]]) { gone = true; break; }
+          }
+          if (gone) state.peas.splice(k, 1);
+        }
+        if (state.peas.length < settings.spawnLimit) spawnPea();
+      }
+    }
+  }
+
+  // ---------- input (Go key binds: WASD / HJKL / arrows; P/Esc pause; Q -> R restart) ----------
+  var KEY_DIRS = {
+    KeyW: "up", KeyD: "right", KeyS: "down", KeyA: "left",
+    KeyK: "up", KeyL: "right", KeyJ: "down", KeyH: "left",
+    ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", ArrowLeft: "left"
+  };
+
+  function handleDir(dir) {
+    var p = state.players[localId];
+    if (!p || p.isGameOver || state.phase !== "playing") return;
+    // cannot 180-deg reverse in one tick (Go parity: compared to curDir, the
+    // last actually moved direction); a length-1 snake can still turn around
+    if (p.tail.length > 0 && dir === DIR_ANTI[p.curDir]) return;
+    p.dir = dir;
+  }
+
+  function togglePause() {
+    if (state.phase === "playing") {
+      state.phase = "paused";
+      showOverlay("paused");
+    } else if (state.phase === "paused") {
+      state.phase = "playing";
+      acc = 0; // no catch-up burst after the pause
+      hideOverlay();
+    }
+  }
+
+  // ---------- overlay ----------
+  var el = {};
+
+  function showOverlay(kind) {
+    var title = el["overlay-title"], text = el["overlay-text"], btn = el["start-btn"];
+    if (kind === "ready") {
+      title.textContent = "ASNAKE";
+      text.innerHTML = "Eat the peas, wrap through the walls,<br>and don't hit your own tail.";
+      btn.textContent = "Start";
+    } else if (kind === "paused") {
+      title.textContent = "PAUSED";
+      text.innerHTML = "Press P or Esc to resume.";
+      btn.textContent = "Resume";
+    } else if (kind === "over") {
+      title.textContent = "GAME OVER";
+      var p = state.players[localId];
+      text.innerHTML = "Length " + p.tail.length + " &nbsp;-&nbsp; " + fmtTime(state.gameOverAt - state.startTime) +
+        "<br>Press Enter or R for a new game.";
+      btn.textContent = "Play again";
+    }
+    btn.onclick = function () {
+      if (kind === "paused") togglePause();
+      else startGame();
+    };
+    el.overlay.classList.remove("hidden");
+    btn.focus({ preventScroll: true });
+  }
+
+  function hideOverlay() {
+    el.overlay.classList.add("hidden");
+  }
+
+  // ---------- stats bar (mirror of the Go statsBar: Time Peas Size FPS TPS) ----------
+  function fmtTime(ms) {
+    var t = Math.max(0, ms);
+    function z(n) { return (n < 10 ? "0" : "") + n; }
+    var h = Math.floor(t / 3600000);
+    var m = Math.floor(t / 60000) % 60;
+    var s = Math.floor(t / 1000) % 60;
+    var mm = Math.floor(t) % 1000;
+    return z(h) + ":" + z(m) + ":" + z(s) + "." + (mm < 100 ? "0" : "") + (mm < 10 ? "0" : "") + mm;
+  }
+
+  var fpsWindow = 0, fpsFrames = 0, fpsShown = 0, lastStats = 0;
+
+  function updateStats(now) {
+    if (now - fpsWindow > 500) {
+      fpsShown = fpsWindow > 0 ? Math.round(fpsFrames * 1000 / (now - fpsWindow)) : 0;
+      fpsWindow = now;
+      fpsFrames = 0;
+    }
+    if (state.phase === "ready") {
+      el.statsbar.classList.add("hidden");
+      return;
+    }
+    el.statsbar.classList.remove("hidden");
+    if (now - lastStats < 120) return; // don't hammer the DOM every frame
+    lastStats = now;
+
+    var p = state.players[localId];
+    var elapsed = (state.phase === "over" ? state.gameOverAt : now) - state.startTime;
+    el.statTime.textContent = fmtTime(elapsed);
+    el.statPeas.textContent = p.tail.length;
+    el.statSize.textContent = GRID_W + "x" + GRID_H;
+    el.statFps.textContent = fpsShown;
+    el.statTps.textContent = TPS;
+  }
+
+  // ---------- rendering (canvas, one square per cell) ----------
+  var canvas, ctx;
+
+  function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // faint grid
+    ctx.strokeStyle = "rgba(255,255,255,0.045)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var x = 1; x < GRID_W; x++) {
+      ctx.moveTo(x * CELL + 0.5, 0);
+      ctx.lineTo(x * CELL + 0.5, canvas.height);
+    }
+    for (var y = 1; y < GRID_H; y++) {
+      ctx.moveTo(0, y * CELL + 0.5);
+      ctx.lineTo(canvas.width, y * CELL + 0.5);
+    }
+    ctx.stroke();
+
+    // border wall (1 cell; the Go walls are black blocks)
+    ctx.fillStyle = "#30303a";
+    ctx.fillRect(0, 0, canvas.width, CELL);
+    ctx.fillRect(0, canvas.height - CELL, canvas.width, CELL);
+    ctx.fillRect(0, 0, CELL, canvas.height);
+    ctx.fillRect(canvas.width - CELL, 0, CELL, canvas.height);
+
+    // peas (yellow, Go ObjPea)
+    ctx.fillStyle = "#fbdf56";
+    for (var i = 0; i < state.peas.length; i++) {
+      ctx.fillRect(state.peas[i][0] * CELL + 2, state.peas[i][1] * CELL + 2, CELL - 4, CELL - 4);
+    }
+
+    // snakes (white, Go ObjPlayer) - all players; the local head gets the accent
+    for (var id in state.players) {
+      var p = state.players[id];
+      for (var t = 0; t < p.tail.length; t++) {
+        ctx.fillStyle = id === localId ? "#e8ecf4" : "#9aa7bd";
+        ctx.fillRect(p.tail[t][0] * CELL + 2, p.tail[t][1] * CELL + 2, CELL - 4, CELL - 4);
+      }
+      ctx.fillStyle = id === localId ? "#ffffff" : "#c3cede";
+      ctx.fillRect(p.crd[0] * CELL + 1, p.crd[1] * CELL + 1, CELL - 2, CELL - 2); // head
+    }
+
+    // +1 indicator (green, Go ObjPlusOne) - like the original, one cell in
+    // from the top-left corner (the Go font renders "+" at (2,2) and "1" at
+    // (8,2); web equivalent: the corner cell area)
+    if (state.plusOneTicks > 0) {
+      ctx.fillStyle = "#3ddc84";
+      ctx.font = "600 18px Hack, monospace";
+      ctx.fillText("+1", CELL + 2, 2 * CELL - 2);
+    }
+  }
+
+  // ---------- main loop: fixed-tick logic (TPS) + rAF rendering ----------
+  var lastTime = 0;
+  function frame(now) {
+    fpsFrames++;
+
+    if (state.phase === "playing" || state.phase === "over") {
+      var tickMs = 1000 / TPS;
+      acc += now - lastTime;
+      if (acc > tickMs * 8) acc = tickMs * 8; // clamp tab-switch spikes
+      while (acc >= tickMs && (state.phase === "playing" || state.phase === "over")) {
+        acc -= tickMs;
+        tick(); // over-phase ticks are no-ops except the +1 decay (Go parity)
+      }
+    }
+    lastTime = now;
+
+    render();
+    updateStats(now);
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- settings form (live where sensible) ----------
+  function wireForm() {
+    OPTION_KEYS.forEach(function (k) {
+      el["set-" + k].value = settings[k];
+      el["set-" + k].addEventListener("change", function () {
+        var v = parseInt(this.value, 10);
+        if (!isFinite(v) || v < 0) v = 0;
+        if (v > 99999) v = 99999;
+        settings[k] = v;
+        this.value = v;
+        saveSettings();
+        // speed & spawn delay take effect on the very next tick (live);
+        // spawn limit is enforced from the next spawn onward;
+        // spawn count applies at the next start
+      });
+    });
+  }
+
+  // ---------- init ----------
+  document.addEventListener("DOMContentLoaded", function () {
+    canvas = document.getElementById("game");
+    ctx = canvas.getContext("2d");
+    canvas.width = GRID_W * CELL;
+    canvas.height = GRID_H * CELL;
+
+    el.overlay = document.getElementById("overlay");
+    el["overlay-title"] = document.getElementById("overlay-title");
+    el["overlay-text"] = document.getElementById("overlay-text");
+    el["start-btn"] = document.getElementById("start-btn");
+    el.statsbar = document.getElementById("statsbar");
+    el.statTime = document.getElementById("stat-time");
+    el.statPeas = document.getElementById("stat-peas");
+    el.statSize = document.getElementById("stat-size");
+    el.statFps = document.getElementById("stat-fps");
+    el.statTps = document.getElementById("stat-tps");
+    el["set-speed"] = document.getElementById("set-speed");
+    el["set-spawnDelay"] = document.getElementById("set-spawn-delay");
+    el["set-spawnLimit"] = document.getElementById("set-spawn-limit");
+    el["set-spawnCount"] = document.getElementById("set-spawn-count");
+
+    wireForm();
+    resetGame(); // also shows the "ready" overlay (wires the Start button)
+
+    canvas.addEventListener("click", function () {
+      if (state.phase === "playing") togglePause();
+    });
+
+    document.addEventListener("keydown", function (e) {
+      // don't scroll the page while driving the snake
+      if (KEY_DIRS[e.code] || e.code === "Space" || e.code === "Enter") e.preventDefault();
+
+      if (KEY_DIRS[e.code]) {
+        handleDir(KEY_DIRS[e.code]);
+        return;
+      }
+      if (e.code === "Enter" || e.code === "Space") {
+        if (state.phase === "ready" || state.phase === "over") startGame();
+        else if (state.phase === "playing" || state.phase === "paused") togglePause();
+        return;
+      }
+      if (e.code === "KeyP" || e.code === "Escape") {
+        if (state.phase === "playing" || state.phase === "paused") togglePause();
+        return;
+      }
+      if (e.code === "KeyR") {
+        startGame();
+      }
+    });
+
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && state.phase === "playing") acc = 0; // no catch-up burst
+    });
+
+    lastTime = performance.now();
+    requestAnimationFrame(frame);
+  });
+
+  // dev/testing hook: inspect the live state without touching the game logic.
+  // `state` is the live (mutable) object - the future P2P module will reuse
+  // it as the wire state. See SKILL.md §6.
+  window.__asnake = {
+    state: function () { return state; },
+    settings: function () { return settings; },
+    start: startGame,
+    pause: togglePause
+  };
+})();
