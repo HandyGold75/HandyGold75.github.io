@@ -52,7 +52,7 @@ square (2:1 aspect ratio kept from the terminal: `cols = 2 × rows` feel).
 | Spawn Count | 1 (Go menu; 2 in NewGame) | peas present at start |
 | TPS | 30 | internal logic ticks per second |
 | FPS | 60 | render rate (or lock render to TPS) |
-| Field | 80 | field width in cells (20–300, snapped to multiples of 4); the height is always width / 2 — the 2:1 aspect is fixed |
+| Field | 80 | field width in cells (20–1000, snapped to multiples of 4); the height is always width / 2 — the 2:1 aspect is fixed |
 
 **Multiplayer** is deliberately *not* implemented yet (plan in §7). The
 original is server-authoritative over TCP pools (see §3); the web version
@@ -106,7 +106,7 @@ on each change; clients render state, send `dir\n`.
   game logic, one IIFE), `style.css` (scoped to `.asnake-wrap`),
   `asnake-test.js` (node test harness, not shipped logic). No other files.
 - **Grid:** adjustable via the toolbar *Field* control (task 63): width in
-  cells, 20–300, snapped to multiples of 4, height always width / 2 (the 2:1
+  cells, 20–1000, snapped to multiples of 4, height always width / 2 (the 2:1
   terminal aspect is fixed); default `80 × 40` at 12 px/cell (960×480 canvas,
   crisp 2:1). Border cells = wall; playable area is the inner rectangle.
 - **Theme:** the site's default color scheme (root `SKILL.md` §4.7; Pong's
@@ -139,12 +139,18 @@ on each change; clients render state, send `dir\n`.
   delay apply live, limit from the next spawn, count at the next start,
   field at the next start (the canvas resizes immediately while on the ready
   screen); persisted to `localStorage["hg75_asnake_settings"]` (site `hg75_`
-  prefix).
+  prefix). Every value is clamped to its option bounds (task 70): Speed
+  1–100, Pea rate a **float** 0.1–60, Pea cap and Start peas 1–1000, Field
+  20–1000 — enforced by the inputs, the change handler and the load (stored
+  values are clamped too; the pea rate keeps one decimal).
 - **Stats bar:** mirror of the original: `Time  Peas (tail length)  Size
   WxH  FPS  TPS` as a thin bar above the canvas. Both FPS and TPS are
   **measured** (frames redrawn / ticks run in a rolling 250 ms window,
-  task 65) — the TPS slot used to just print the constant 30. DOM writes
-  follow the data: the recalculated values (and Peas/Size) refresh exactly
+  task 65) — the TPS slot used to just print the constant 30. The TPS value
+  turns red (`#ff5c5c`, `.tps-warn`) while the measured rate is below target
+  TPS − 1 — with a target of 30, red at 28 or lower, but not at 29
+  (task 72). DOM writes follow the data: the recalculated values (and
+  Peas/Size) refresh exactly
   when the 250 ms window recalculates; Time is the only stat written on its
   own throttle (every 100 ms).
 - **Multiplayer (later, P2P):** a future module owns the transport
@@ -160,8 +166,10 @@ All in `game.js` top (constants), mirroring the Go defaults: `TPS 30`,
 `FPS 60`, `PLAYER_SPEED 5`, `SPAWN_DELAY 5`, `SPAWN_LIMIT 4`, `SPAWN_COUNT 2`
 (choose the Go *defaults* of NewGame, which are what a fresh singleplayer
 game actually runs; the menu defaults 3/1 are what the menu pre-fills),
-`FIELD_MIN 20` / `FIELD_MAX 300` (field width bounds; default 80, height =
-width / 2, see §4).
+plus `OPTION_MINMAX` — the per-option min/max (task 70): Speed 1–100,
+spawnDelay a float 0.1–60, spawnLimit/spawnCount 1–1000, field 20–1000.
+The field entry also drives `syncFieldSize` (default 80, height = width / 2,
+see §4).
 
 ## 6. Run / verify
 

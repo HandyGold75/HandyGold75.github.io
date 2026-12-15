@@ -8,16 +8,21 @@
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
   var GRID_W = 80, GRID_H = 40;   // cells; 2:1 like the terminal (2 chars per cell)
-  var FIELD_MIN = 20, FIELD_MAX = 300;  // allowed field width (cells); height = width / 2
   var TPS = 30;                    // fixed logic rate (the Go default)
   var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
   var PLUS_ONE_TICKS = 30;         // the "+1" indicator stays up for ~1 s
   var DEFAULTS = {
     speed: 5,          // snake steps per TPS window (Go: updateFramePlayer = TPS / speed)
-    spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks)
+    spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks); float, 0.1-60
     spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
     spawnCount: 2,     // peas present at start (Go: PeaStartCount)
     field: 80          // field width in cells; the height is always width / 2 (2:1)
+  };
+  // per-option clamps (task 70): the toolbar inputs, the change handler and the
+  // localStorage load all enforce the same min/max
+  var OPTION_MINMAX = {
+    speed: [1, 100], spawnDelay: [0.1, 60], spawnLimit: [1, 1000],
+    spawnCount: [1, 1000], field: [20, 1000]
   };
   var STORE_KEY = "hg75_asnake_settings";
   var SAVE_KEY = "hg75_asnake_save";
@@ -39,16 +44,16 @@
       if (raw) {
         var p = JSON.parse(raw);
         OPTION_KEYS.forEach(function (k) {
-          var v = parseInt(p[k], 10);
+          // the pea rate is a float (task 70); everything else is an integer
+          var v = k === "spawnDelay" ? parseFloat(p[k]) : parseInt(p[k], 10);
           if (!isFinite(v)) return;
           if (k === "field") {
             v = Math.round(v / 4) * 4;   // keep the 2:1 height an integer (width / 2)
-            if (v < FIELD_MIN) v = FIELD_MIN;
-            else if (v > FIELD_MAX) v = FIELD_MAX;
-            s[k] = v;
-          } else if (v >= 0 && v <= 99999) {
-            s[k] = v;
           }
+          var mm = OPTION_MINMAX[k];     // clamp to the option's min/max (task 70)
+          if (v < mm[0]) v = mm[0];
+          else if (v > mm[1]) v = mm[1];
+          s[k] = v;
         });
       }
     } catch (e) { /* private mode - defaults */ }
@@ -65,8 +70,9 @@
   function syncFieldSize() {
     var w = settings.field;
     if (w % 2) w--;              // even width -> integer 2:1 height
-    if (w < FIELD_MIN) w = FIELD_MIN;
-    if (w > FIELD_MAX) w = FIELD_MAX;
+    var mm = OPTION_MINMAX.field; // the field bounds live with the other options (task 70)
+    if (w < mm[0]) w = mm[0];
+    else if (w > mm[1]) w = mm[1];
     GRID_W = w;
     GRID_H = w / 2;
   }
@@ -360,6 +366,9 @@
   // rolling ~250 ms window (task 65) - not the target constants.
   var STAT_WINDOW_MS = 250;
   var statWindow = 0, fpsFrames = 0, fpsShown = 0, tpsTicks = 0, tpsShown = 0, lastStats = 0;
+  // the TPS readout turns red below target TPS - 1 (task 72): with a target of
+  // 30 the text is red at 28 or lower, but not at 29
+  var TPS_WARN_BELOW = TPS - 1;
 
   function updateStats(now) {
     var recalced = false;
@@ -384,6 +393,7 @@
       el.statSize.textContent = GRID_W + "x" + GRID_H;
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
+      el.statTps.classList[tpsShown < TPS_WARN_BELOW ? "add" : "remove"]("tps-warn"); // red when lagging (task 72)
     }
     if (now - lastStats < 100) return; // the time text is the only per-frame stat left
     lastStats = now;
@@ -482,12 +492,13 @@
     OPTION_KEYS.forEach(function (k) {
       el["set-" + k].value = settings[k];
       el["set-" + k].addEventListener("change", function () {
-        var v = parseInt(this.value, 10);
+        var mm = OPTION_MINMAX[k];
+        var v = k === "spawnDelay" ? parseFloat(this.value) : parseInt(this.value, 10);
         if (k === "field") {
           if (!isFinite(v)) v = DEFAULTS.field;
           v = Math.round(v / 4) * 4;   // steps of 4 keep the 2:1 height tidy
-          if (v < FIELD_MIN) v = FIELD_MIN;
-          if (v > FIELD_MAX) v = FIELD_MAX;
+          if (v < mm[0]) v = mm[0];
+          else if (v > mm[1]) v = mm[1];
           this.value = v;
           settings.field = v;
           // the field takes effect at the next start; the canvas follows
@@ -497,8 +508,10 @@
           saveSettings();
           return;
         }
-        if (!isFinite(v) || v < 0) v = 0;
-        if (v > 99999) v = 99999;
+        if (!isFinite(v)) v = DEFAULTS[k];
+        if (v < mm[0]) v = mm[0];
+        else if (v > mm[1]) v = mm[1];
+        if (k === "spawnDelay") v = Math.round(v * 10) / 10;   // float, 1 decimal (task 70)
         settings[k] = v;
         this.value = v;
         saveSettings();

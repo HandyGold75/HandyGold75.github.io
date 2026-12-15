@@ -83,6 +83,11 @@
   margin-right: 0.35rem;
 }
 
+/* the TPS value turns red while the measured rate lags the target (task 72) */
+.asnake-wrap .tps-warn {
+  color: #ff5c5c;
+}
+
 .asnake-wrap .canvas-shell {
   position: relative;
   border: 1px solid var(--border);
