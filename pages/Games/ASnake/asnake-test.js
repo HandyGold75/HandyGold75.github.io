@@ -256,5 +256,19 @@ check("restored tick matches", st.tick === 77);
 check("a save is consumed by the restore", localStorage.getItem("hg75_asnake_save") === null);
 check("restore is a no-op with no save", api.restore() === false);
 
+// --- 12: the timer pauses with the game (task 68) ---
+api.start();
+pump(1000);                                     // ~1 s of active play
+let t1 = api.state().playMs;
+check("timer runs while playing", t1 >= 900 && t1 <= 1100);
+api.pause();
+pump(1000);                                     // ~1 s paused
+let t2 = api.state().playMs;
+check("timer frozen while paused", t2 === t1);
+api.pause();                                    // resume
+pump(1000);                                     // ~1 s more active play
+let t3 = api.state().playMs;
+check("timer runs again after resume", t3 >= t2 + 900 && t3 <= t2 + 1100);
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

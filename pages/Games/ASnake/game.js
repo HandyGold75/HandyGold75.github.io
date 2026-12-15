@@ -89,6 +89,7 @@
       plusOneTicks: 0,           // ticks left on the +1 indicator
       tick: 0,
       startTime: 0,              // ms (performance.now) when play began
+      playMs: 0,                 // ms actually played (the timer; pauses don't count, task 68)
       gameOverAt: 0
     };
   }
@@ -269,7 +270,7 @@
         plusOneTicks: state.plusOneTicks,
         peas: state.peas,
         players: state.players,
-        elapsedMs: performance.now() - state.startTime
+        playMs: state.playMs
       }));
     } catch (e) { /* private mode - ignore */ }
   }
@@ -293,7 +294,8 @@
         peas: s.peas,
         plusOneTicks: s.plusOneTicks || 0,
         tick: s.tick,
-        startTime: performance.now() - Math.max(0, s.elapsedMs || 0),
+        startTime: performance.now(),
+        playMs: Math.max(0, s.playMs || 0),
         gameOverAt: 0
       };
       // drop anything that fell off a shrunken field
@@ -327,7 +329,7 @@
     } else if (kind === "over") {
       title.textContent = "GAME OVER";
       var p = state.players[localId];
-      text.innerHTML = "Length " + p.tail.length + " &nbsp;-&nbsp; " + fmtTime(state.gameOverAt - state.startTime) +
+      text.innerHTML = "Length " + p.tail.length + " &nbsp;-&nbsp; " + fmtTime(state.playMs) +
         "<br>Press Enter or R for a new game.";
       btn.textContent = "Play again";
     }
@@ -371,8 +373,7 @@
     lastStats = now;
 
     var p = state.players[localId];
-    var elapsed = (state.phase === "over" ? state.gameOverAt : now) - state.startTime;
-    el.statTime.textContent = fmtTime(elapsed);
+    el.statTime.textContent = fmtTime(state.playMs); // pause time never counts (task 68)
     el.statPeas.textContent = p.tail.length;
     el.statSize.textContent = GRID_W + "x" + GRID_H;
     el.statFps.textContent = fpsShown;
@@ -447,8 +448,10 @@
 
     if (state.phase === "playing" || state.phase === "over") {
       var tickMs = 1000 / TPS;
-      acc += now - lastTime;
-      if (acc > tickMs * 8) acc = tickMs * 8; // clamp tab-switch spikes
+      var dt = now - lastTime;
+      if (acc + dt > tickMs * 8) dt = tickMs * 8; // clamp tab-switch spikes
+      acc += dt;
+      if (state.phase === "playing") state.playMs += dt; // the timer pauses with the game (task 68)
       while (acc >= tickMs && (state.phase === "playing" || state.phase === "over")) {
         acc -= tickMs;
         tick(); // over-phase ticks are no-ops except the +1 decay (Go parity)
