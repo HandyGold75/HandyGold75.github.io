@@ -3,10 +3,11 @@
 Inventory of what this project does and where each skill lives (all in `game.js`
 unless noted). Plain HTML/CSS/JS — no frameworks, no build step, no dependencies.
 
-## Architecture: schemes, modes, slots (task 66)
+## Architecture: schemes, modes, slots, walls (tasks 66 & 67)
 
-The game is built out of three tables so the **number of paddles is dynamic**
-(3/4-paddle modes are a future task — only two-slot modes ship today):
+The game is built out of four tables so the **number of paddles and the
+number of walls are both dynamic** (3/4-paddle modes are a future task — only
+two-slot modes and the four-wall rectangle ship today):
 
 - **`SCHEMES`** — the available control schemes. Human schemes map keys to a
   direction (`wasd`, `arrows`, `mouse` — a slot may combine several); CPU schemes
@@ -23,11 +24,26 @@ The game is built out of three tables so the **number of paddles is dynamic**
   (`updateSlots` → human or CPU), collision, and drawing all iterate over
   `slots` — nothing else hardcodes a paddle count.
 
+- **`walls`** (task 67) — the **field boundary**, a list of walls (dynamic
+  count). The current field is a rectangle (4 walls): the two side walls
+  (`wall 0` = left, `wall 1` = right) each carry an **attached paddle
+  (active)** and the two horizontal walls (`wall 2` = top, `wall 3` = bottom)
+  carry **nothing (stationary)** — the ball bounces off their full face. A
+  wall **with** an attached paddle is *active*: the paddle moves by its
+  scheme and a ball that gets past it can score. A wall with **nothing
+  attached** is *stationary*: the ball reflects off the wall's full face, as
+  if it were a stationary paddle. Collision is driven by the registry: for
+  each wall, either its paddles (`paddleCollision`) or a full-face
+  `stationaryBounce`. `attachPaddlesToWalls()` re-binds paddles to their wall
+  on every mode change; `setWalls(defs)` (dev hook) reconfigures the field on
+  the fly (the 3/4-paddle modes, task 52, will reconfigure it into a
+  triangle (3 walls) or square (4 walls)).
+
 Scoring is **per wall**: the ball passing an edge scores the opposite wall
 (`state.scores[wall]`); paddles sharing a wall score together. The scoreboard
 shows the two walls (the exactly-2 assumption). `wall 0` = the "You/Player 1"
 side, `wall 1` = the "CPU/Player 2" side. `window.__pong` exposes the live
-state/slots + `registerMode`/`setMode` for the test harness (and for future
+state/slots/walls + `registerMode`/`setMode` + `setWalls` for the test harness (and for future
 multiplayer/dev work).
 
 ## Before you work on a task
@@ -46,7 +62,7 @@ The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`, id
 | Scoring | First to `WIN_SCORE` (7) wins; the loser serves the next point (`state.serveTo`) | `pointScored` |
 | Paddle returns | Contact point on the paddle maps to a return angle of up to ±50°; ball speed gains `speedUp` (0.22) per hit, capped at `maxSpeed` (12.5) | `paddleHit` |
 | Paddle momentum | A moving paddle adds up to `MOMENTUM.maxPunch` (2.6) to the ball's `vy` (`paddleDeltaAtHit` × `transfer` 0.22); total speed is re-clamped to `maxSpeed` so extreme/flicking velocities can't be abused. A small `ball.spin` (punch × 0.05, decaying `0.96`/frame) makes the ball curve slightly in flight, cleared on every hit and serve | `paddleHit`, `updateBall` |
-| Wall bounces | Top/bottom reflect, position clamped so the ball never escapes | `updateBall` |
+| Wall bounces | Driven by the `walls` registry: an attached-paddle (active) wall is handled by its paddle; a wall with nothing attached reflects off its full face (top/bottom today) so the ball never escapes | `updateBall`, `paddleCollision`, `stationaryBounce` |
 | Game over | Overlay with final score; Space or “Play again” starts a new match | `pointScored`, `startGame` |
 | Pause/resume | Space toggles pause mid-rally or mid-serve; resume restores the correct state | `togglePauseOrStart`, `resumeGame` |
 | Full restart | R returns to the ready screen at any time | `resetGame` |
@@ -143,6 +159,6 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/Pong/Pong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node pong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__pong` dev hook: mode building, scheme key routing, wall scoring, game over, and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof). Keep it passing when changing game logic.
+- **Deterministic harness: `node pong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__pong` dev hook: mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

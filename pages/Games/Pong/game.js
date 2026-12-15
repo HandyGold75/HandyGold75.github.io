@@ -164,7 +164,93 @@ function buildSlots() {
     }
     return p;
   });
+  attachPaddlesToWalls();
   rebuildKeyMap();
+}
+
+// ---------- Wall registry ----------
+// The field boundary, expressed as a list of walls. The wall count is
+// dynamic. The current field is a rectangle (4 walls): the two side walls
+// (wall 0 = left, wall 1 = right) each carry an attached paddle (active),
+// while the two horizontal walls (wall 2 = top, wall 3 = bottom) carry
+// nothing (stationary — the ball bounces off their full face). The 3/4-paddle
+// modes (task 52) reconfigure this table into a triangle (3 walls) or square
+// (4 walls), each wall carrying its own paddle.
+// A wall with an attached paddle is active: the paddle moves by its scheme
+// and a ball that gets past the paddle can score. A wall with nothing
+// attached is stationary: the ball bounces off the wall's full face, as if
+// it were a stationary paddle. The wall count and the paddles attached to
+// each wall are independent — the mode decides the paddles (task 66), this
+// table decides the field shape.
+let walls = [
+  { wall: 0, edge: "left", paddles: [] },
+  { wall: 1, edge: "right", paddles: [] },
+  { wall: 2, edge: "top", paddles: [] },
+  { wall: 3, edge: "bottom", paddles: [] },
+];
+
+// (Re)attach the current mode's paddles to their walls. Paddles whose wall
+// id is not present in the field are ignored.
+function attachPaddlesToWalls() {
+  for (const w of walls) w.paddles.length = 0;
+  for (const p of slots) {
+    const w = walls.find((x) => x.wall === p.wall);
+    if (w) w.paddles.push(p);
+  }
+}
+
+// A wall with nothing attached: the ball bounces off the wall's full face,
+// as if it were a stationary paddle that never moves.
+function stationaryBounce(w) {
+  if (w.wall === 0) {
+    if (ball.vx < 0 && ball.x - BALL_R <= PADDLE_MARGIN) {
+      ball.x = PADDLE_MARGIN + BALL_R;
+      ball.vx = Math.abs(ball.vx);
+    }
+  } else if (w.wall === 1) {
+    if (ball.vx > 0 && ball.x + BALL_R >= W - PADDLE_MARGIN) {
+      ball.x = W - PADDLE_MARGIN - BALL_R;
+      ball.vx = -Math.abs(ball.vx);
+    }
+  } else if (w.wall === 2) {
+    if (ball.y - BALL_R < 0) {
+      ball.y = BALL_R;
+      ball.vy = Math.abs(ball.vy);
+    }
+  } else if (w.wall === 3) {
+    if (ball.y + BALL_R > H) {
+      ball.y = H - BALL_R;
+      ball.vy = -Math.abs(ball.vy);
+    }
+  }
+}
+
+// A single paddle's collision on its wall. (Top/bottom paddle orientations
+// arrive with the 3/4-paddle field, task 52.)
+function paddleCollision(p) {
+  if (p.wall === 0) {
+    if (
+      ball.vx < 0 &&
+      ball.x - BALL_R <= p.x + PADDLE_W &&
+      ball.x - BALL_R >= p.x - 6 &&
+      ball.y >= p.y - BALL_R &&
+      ball.y <= p.y + PADDLE_H + BALL_R
+    ) {
+      ball.x = p.x + PADDLE_W + BALL_R;
+      paddleHit(p);
+    }
+  } else if (p.wall === 1) {
+    if (
+      ball.vx > 0 &&
+      ball.x + BALL_R >= p.x &&
+      ball.x + BALL_R <= p.x + PADDLE_W + 6 &&
+      ball.y >= p.y - BALL_R &&
+      ball.y <= p.y + PADDLE_H + BALL_R
+    ) {
+      ball.x = p.x - BALL_R;
+      paddleHit(p);
+    }
+  }
 }
 
 // Key -> {paddle, dir} lookup for the current mode (both e.key and e.code
@@ -551,43 +637,22 @@ function updateBall(dt) {
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
 
-  // Walls
-  if (ball.y - BALL_R < 0) {
-    ball.y = BALL_R;
-    ball.vy = Math.abs(ball.vy);
-  } else if (ball.y + BALL_R > H) {
-    ball.y = H - BALL_R;
-    ball.vy = -Math.abs(ball.vy);
-  }
-
-  // Paddles, any number, on either wall
-  for (const p of slots) {
-    if (p.wall === 0) {
-      if (
-        ball.vx < 0 &&
-        ball.x - BALL_R <= p.x + PADDLE_W &&
-        ball.x - BALL_R >= p.x - 6 &&
-        ball.y >= p.y - BALL_R &&
-        ball.y <= p.y + PADDLE_H + BALL_R
-      ) {
-        ball.x = p.x + PADDLE_W + BALL_R;
-        paddleHit(p);
-      }
+  // Wall interactions, driven by the wall registry. An active wall (a paddle
+  // attached) is handled by its paddle — a ball that gets past the paddle
+  // can score. A stationary wall (nothing attached) reflects the ball off
+  // the wall's full face, as if it were a stationary paddle.
+  for (const w of walls) {
+    if (w.paddles.length > 0) {
+      for (const p of w.paddles) paddleCollision(p);
     } else {
-      if (
-        ball.vx > 0 &&
-        ball.x + BALL_R >= p.x &&
-        ball.x + BALL_R <= p.x + PADDLE_W + 6 &&
-        ball.y >= p.y - BALL_R &&
-        ball.y <= p.y + PADDLE_H + BALL_R
-      ) {
-        ball.x = p.x - BALL_R;
-        paddleHit(p);
-      }
+      stationaryBounce(w);
     }
   }
 
-  // Scoring: the ball passed the paddles on the opposite wall.
+  // Scoring: the ball passed all paddles off the field. A left exit is a
+  // point for the right wall (wall 1); a right exit, for the left wall
+  // (wall 0). (Tied to the current left/right field; task 52 generalizes the
+  // pass-through for the triangle/square.)
   if (ball.x < -BALL_R * 2) pointScored(1);
   else if (ball.x > W + BALL_R * 2) pointScored(0);
 }
@@ -1001,6 +1066,11 @@ window.__pong = {
   ball: ball,
   progress: progress,
   slots: () => slots,
+  walls: () => walls,
+  setWalls: (defs) => {
+    walls = defs.map((d) => ({ wall: d.wall, edge: d.edge, paddles: [] }));
+    attachPaddlesToWalls();
+  },
   modes: MODES,
   schemes: SCHEMES,
   registerMode: (name, def) => { MODES[name] = def; },

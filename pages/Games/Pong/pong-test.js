@@ -288,7 +288,53 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].y === cpuY0);
   check("4-paddle: wall-1 human hit armed the wall-0 CPU (reactTimer set)", sl()[1].reactTimer > 0);
 }
 
-// --- 10: dropping back to a smaller mode rebuilds cleanly, no residue ---
+// --- 10: WALL REGISTRY — walls are a dynamic, attachable boundary ---
+{
+  // Reset to a clean 2-slot mode (human on the left wall, CPU on the right
+  // wall). The field is the default rectangle: four walls.
+  api.setMode("medium");
+  const ws = () => api.walls();
+  check("field is a rectangle: four walls", ws().length === 4);
+  check("wall 0 = left, wall 1 = right, wall 2 = top, wall 3 = bottom",
+    ws().map((w) => w.edge).join(",") === "left,right,top,bottom");
+  check("left wall has the human paddle attached (active)", ws()[0].paddles.length === 1 && isHuman(ws()[0].paddles[0]));
+  check("right wall has the CPU paddle attached (active)", ws()[1].paddles.length === 1 && isCpu(ws()[1].paddles[0]));
+  check("top and bottom walls have nothing attached (stationary)", ws()[2].paddles.length === 0 && ws()[3].paddles.length === 0);
+
+  // Stationary walls: top/bottom have no paddle attached, so the ball bounces
+  // off their full face (the normal top/bottom bounce, now via the registry).
+  st().scores = [0, 0];
+  st().mode = "playing";
+  api.ball.x = 400; api.ball.y = 12; api.ball.vx = 0; api.ball.vy = -10; api.ball.spin = 0;
+  pump(1);
+  check("stationary top wall: ball bouncing up bounces off (vy reversed)", api.ball.vy > 0 && st().mode === "playing");
+  api.ball.y = 488; api.ball.vy = 10;
+  pump(1);
+  check("stationary bottom wall: ball bouncing down bounces off (vy reversed)", api.ball.vy < 0 && st().mode === "playing");
+
+  // The wall count is dynamic — redefine the field (two walls) and re-attach.
+  api.setWalls([{ wall: 0, edge: "left" }, { wall: 1, edge: "right" }]);
+  check("setWalls: two walls remain (the field shape changed)", ws().length === 2);
+  check("setWalls: the paddles re-attach to the matching walls", ws()[0].paddles.length === 1 && ws()[1].paddles.length === 1);
+
+  // Detach a player/cpu from wall 1: a mode with both paddles on wall 0
+  // leaves wall 1 with nothing attached -> it is stationary; the ball bounces
+  // off the wall's full face instead of passing to score.
+  api.registerMode("onewall", { label: "1W", slots: [
+    { schemes: ["wasd"], wall: 0 },
+    { schemes: ["easy"], wall: 0 },
+  ]});
+  api.setMode("onewall");
+  check("both paddles attach to wall 0; wall 1 has nothing attached", ws()[0].paddles.length === 2 && ws()[1].paddles.length === 0);
+  st().mode = "playing";
+  st().scores = [0, 0];
+  api.ball.x = 770; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0; api.ball.spin = 0;
+  pump(3);
+  check("unattached right wall: ball bounces off (no point, still playing)", st().scores[0] === 0 && st().mode === "playing");
+  check("unattached right wall: ball now moving left (reflected)", api.ball.vx < 0);
+}
+
+// --- 11: dropping back to a smaller mode rebuilds cleanly, no residue ---
 {
   api.setMode("medium");
   check("back to 2 slots after a 4-slot mode (surplus dropped)", sl().length === 2);
