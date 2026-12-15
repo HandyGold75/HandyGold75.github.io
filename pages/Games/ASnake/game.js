@@ -362,27 +362,32 @@
   var statWindow = 0, fpsFrames = 0, fpsShown = 0, tpsTicks = 0, tpsShown = 0, lastStats = 0;
 
   function updateStats(now) {
+    var recalced = false;
     if (now - statWindow > STAT_WINDOW_MS) {
       fpsShown = statWindow > 0 ? Math.round(fpsFrames * 1000 / (now - statWindow)) : 0;
       tpsShown = statWindow > 0 ? Math.round(tpsTicks * 1000 / (now - statWindow)) : 0;
       statWindow = now;
       fpsFrames = 0;
       tpsTicks = 0;
+      recalced = true;
     }
     if (state.phase === "ready") {
       el.statsbar.classList.add("hidden");
       return;
     }
     el.statsbar.classList.remove("hidden");
-    if (now - lastStats < 120) return; // don't hammer the DOM every frame
-    lastStats = now;
 
     var p = state.players[localId];
+    if (recalced) {
+      // refreshed exactly when the measurement window recalculates them
+      el.statPeas.textContent = p.tail.length;
+      el.statSize.textContent = GRID_W + "x" + GRID_H;
+      el.statFps.textContent = fpsShown;
+      el.statTps.textContent = tpsShown;
+    }
+    if (now - lastStats < 100) return; // the time text is the only per-frame stat left
+    lastStats = now;
     el.statTime.textContent = fmtTime(state.playMs); // pause time never counts (task 68)
-    el.statPeas.textContent = p.tail.length;
-    el.statSize.textContent = GRID_W + "x" + GRID_H;
-    el.statFps.textContent = fpsShown;
-    el.statTps.textContent = tpsShown;
   }
 
   // ---------- rendering (canvas, one square per cell) ----------

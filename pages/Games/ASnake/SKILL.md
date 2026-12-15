@@ -143,7 +143,10 @@ on each change; clients render state, send `dir\n`.
 - **Stats bar:** mirror of the original: `Time  Peas (tail length)  Size
   WxH  FPS  TPS` as a thin bar above the canvas. Both FPS and TPS are
   **measured** (frames redrawn / ticks run in a rolling 250 ms window,
-  task 65) — the TPS slot used to just print the constant 30.
+  task 65) — the TPS slot used to just print the constant 30. DOM writes
+  follow the data: the recalculated values (and Peas/Size) refresh exactly
+  when the 250 ms window recalculates; Time is the only stat written on its
+  own throttle (every 100 ms).
 - **Multiplayer (later, P2P):** a future module owns the transport
   (WebRTC data channels, host-authoritative like the Go server: host runs
   the loop, peers send `{dir}`). `game.js` already reads
