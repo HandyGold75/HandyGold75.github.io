@@ -141,7 +141,9 @@ on each change; clients render state, send `dir\n`.
   screen); persisted to `localStorage["hg75_asnake_settings"]` (site `hg75_`
   prefix).
 - **Stats bar:** mirror of the original: `Time  Peas (tail length)  Size
-  WxH  FPS  TPS` as a thin bar above the canvas.
+  WxH  FPS  TPS` as a thin bar above the canvas. Both FPS and TPS are
+  **measured** (frames redrawn / ticks run in a rolling 250 ms window,
+  task 65) — the TPS slot used to just print the constant 30.
 - **Multiplayer (later, P2P):** a future module owns the transport
   (WebRTC data channels, host-authoritative like the Go server: host runs
   the loop, peers send `{dir}`). `game.js` already reads

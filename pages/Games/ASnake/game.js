@@ -356,13 +356,18 @@
     return z(h) + ":" + z(m) + ":" + z(s) + "." + (mm < 100 ? "0" : "") + (mm < 10 ? "0" : "") + mm;
   }
 
-  var fpsWindow = 0, fpsFrames = 0, fpsShown = 0, lastStats = 0;
+  // FPS and TPS are both measured: frames redrawn / ticks run over one
+  // rolling ~250 ms window (task 65) - not the target constants.
+  var STAT_WINDOW_MS = 250;
+  var statWindow = 0, fpsFrames = 0, fpsShown = 0, tpsTicks = 0, tpsShown = 0, lastStats = 0;
 
   function updateStats(now) {
-    if (now - fpsWindow > 500) {
-      fpsShown = fpsWindow > 0 ? Math.round(fpsFrames * 1000 / (now - fpsWindow)) : 0;
-      fpsWindow = now;
+    if (now - statWindow > STAT_WINDOW_MS) {
+      fpsShown = statWindow > 0 ? Math.round(fpsFrames * 1000 / (now - statWindow)) : 0;
+      tpsShown = statWindow > 0 ? Math.round(tpsTicks * 1000 / (now - statWindow)) : 0;
+      statWindow = now;
       fpsFrames = 0;
+      tpsTicks = 0;
     }
     if (state.phase === "ready") {
       el.statsbar.classList.add("hidden");
@@ -377,7 +382,7 @@
     el.statPeas.textContent = p.tail.length;
     el.statSize.textContent = GRID_W + "x" + GRID_H;
     el.statFps.textContent = fpsShown;
-    el.statTps.textContent = TPS;
+    el.statTps.textContent = tpsShown;
   }
 
   // ---------- rendering (canvas, one square per cell) ----------
@@ -446,6 +451,7 @@
       saveState();
     }
 
+    var ticksThisFrame = 0;
     if (state.phase === "playing" || state.phase === "over") {
       var tickMs = 1000 / TPS;
       var dt = now - lastTime;
@@ -455,9 +461,11 @@
       while (acc >= tickMs && (state.phase === "playing" || state.phase === "over")) {
         acc -= tickMs;
         tick(); // over-phase ticks are no-ops except the +1 decay (Go parity)
+        ticksThisFrame++;
       }
     }
     lastTime = now;
+    tpsTicks += ticksThisFrame;
 
     render();
     updateStats(now);

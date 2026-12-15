@@ -256,6 +256,19 @@ check("restored tick matches", st.tick === 77);
 check("a save is consumed by the restore", localStorage.getItem("hg75_asnake_save") === null);
 check("restore is a no-op with no save", api.restore() === false);
 
+// --- 11b: the TPS readout is measured, not the constant (task 65) ---
+api.start();
+pump(1000);                                     // ~30 ticks, ~30 frames at 34 ms frames
+const tpsShown = parseInt(els["stat-tps"].textContent, 10);
+const fpsShown = parseInt(els["stat-fps"].textContent, 10);
+check("measured TPS readout ~30 (25-32)", tpsShown >= 25 && tpsShown <= 32);
+check("measured FPS readout ~30 (25-32, display = rAF here)", fpsShown >= 25 && fpsShown <= 32);
+api.pause();
+pump(1000);                                     // paused: no ticks, but frames keep rendering
+const tpsPaused = parseInt(els["stat-tps"].textContent, 10);
+check("measured TPS reads 0 while paused", tpsPaused === 0);
+api.pause();                                    // resume
+
 // --- 12: the timer pauses with the game (task 68) ---
 api.start();
 pump(1000);                                     // ~1 s of active play
