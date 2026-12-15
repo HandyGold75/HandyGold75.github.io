@@ -113,4 +113,5 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/Pong/Pong.html`.
 - Syntax check without a browser: `node --check game.js`.
+- **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

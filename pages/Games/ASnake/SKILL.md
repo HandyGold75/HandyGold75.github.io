@@ -52,6 +52,7 @@ square (2:1 aspect ratio kept from the terminal: `cols = 2 × rows` feel).
 | Spawn Count | 1 (Go menu; 2 in NewGame) | peas present at start |
 | TPS | 30 | internal logic ticks per second |
 | FPS | 60 | render rate (or lock render to TPS) |
+| Field | 80 | field width in cells (20–300, snapped to multiples of 4); the height is always width / 2 — the 2:1 aspect is fixed |
 
 **Multiplayer** is deliberately *not* implemented yet (plan in §7). The
 original is server-authoritative over TCP pools (see §3); the web version
@@ -104,16 +105,20 @@ on each change; clients render state, send `dir\n`.
 - **Files:** `ASnake.html` (entry, site skeleton + nav), `game.js` (all
   game logic, one IIFE), `style.css` (scoped to `.asnake-wrap`),
   `asnake-test.js` (node test harness, not shipped logic). No other files.
-- **Grid:** `80 × 40` cells at 12 px/cell (960×480 canvas, crisp 2:1).
-  Border cells = wall; playable area is the inner rectangle.
+- **Grid:** adjustable via the toolbar *Field* control (task 63): width in
+  cells, 20–300, snapped to multiples of 4, height always width / 2 (the 2:1
+  terminal aspect is fixed); default `80 × 40` at 12 px/cell (960×480 canvas,
+  crisp 2:1). Border cells = wall; playable area is the inner rectangle.
 - **Theme:** the site's default color scheme (root `SKILL.md` §4.7; Pong's
   gold is the reference) — `#111` bg, `#222` panels, `#55f` accent,
   `#fbdf56` peas/heading, `#88b` muted, white snake, green `+1`.
 - **State object** (serializable, network-ready): `state` = `{ phase,
   players: {id -> {crd, dir, curDir, tail, isGameOver}}, peas: [[x,y]...],
-  plusOneTicks, tick, startTime, gameOverAt }`; settings persist to
-  `localStorage["hg75_asnake_settings"]`. Inspect via the `window.__asnake`
-  dev hook.
+  plusOneTicks, tick, startTime, playMs, gameOverAt }`; settings persist to
+  `localStorage["hg75_asnake_settings"]`; the automatic save (task 64) uses
+  `localStorage["hg75_asnake_save"]`. `playMs` is the played-time counter
+  (the Time stat and the game-over line both read it; it never advances
+  while paused — task 68). Inspect via the `window.__asnake` dev hook.
 - **Loop:** fixed TPS (30) via `requestAnimationFrame` + accumulator, clamped
   to 8 ticks on tab switches; logic steps are exactly 1 tick — no dt-scaled
   physics, the game is grid-based.
@@ -121,12 +126,22 @@ on each change; clients render state, send `dir\n`.
 - **Game-over freeze:** on `phase === "over"` the loop keeps ticking (the
   `+1` still decays, Go parity) but movement and the pea cycle stop —
   the world is frozen behind the overlay.
+- **Save state (automatic, task 64):** one slot, no user controls — written
+  on every pause, every ~15 s while playing, and when the tab is hidden or
+  closed (`visibilitychange`/`pagehide`/`beforeunload`); cleared on a new
+  game or game over; on page load a saved game is restored straight into the
+  paused state (snake, tail, peas, tick count and the played-time all as they
+  were). A restore first validates and clamps the state to the current field
+  size (out-of-bounds peas/tail cells are dropped, a head off a shrunken field
+  is centered).
 - **Options UI:** toolbar (like Pong): Speed, Spawn Delay ("pea rate"),
-  Spawn Limit ("pea cap"), Spawn Count ("start peas") — speed & spawn
-  delay apply live, limit from the next spawn, count at the next start;
-  persisted to `localStorage["hg75_asnake_settings"]` (site `hg75_` prefix).
+  Spawn Limit ("pea cap"), Spawn Count ("start peas"), Field — speed & spawn
+  delay apply live, limit from the next spawn, count at the next start,
+  field at the next start (the canvas resizes immediately while on the ready
+  screen); persisted to `localStorage["hg75_asnake_settings"]` (site `hg75_`
+  prefix).
 - **Stats bar:** mirror of the original: `Time  Peas (tail length)  Size
-  80x40  FPS  TPS` as a thin bar above the canvas.
+  WxH  FPS  TPS` as a thin bar above the canvas.
 - **Multiplayer (later, P2P):** a future module owns the transport
   (WebRTC data channels, host-authoritative like the Go server: host runs
   the loop, peers send `{dir}`). `game.js` already reads
@@ -139,7 +154,9 @@ on each change; clients render state, send `dir\n`.
 All in `game.js` top (constants), mirroring the Go defaults: `TPS 30`,
 `FPS 60`, `PLAYER_SPEED 5`, `SPAWN_DELAY 5`, `SPAWN_LIMIT 4`, `SPAWN_COUNT 2`
 (choose the Go *defaults* of NewGame, which are what a fresh singleplayer
-game actually runs; the menu defaults 3/1 are what the menu pre-fills).
+game actually runs; the menu defaults 3/1 are what the menu pre-fills),
+`FIELD_MIN 20` / `FIELD_MAX 300` (field width bounds; default 80, height =
+width / 2, see §4).
 
 ## 6. Run / verify
 
@@ -149,6 +166,16 @@ game actually runs; the menu defaults 3/1 are what the menu pre-fills).
 - Parity checks vs the original: wrap at all 4 walls; no 180° reverse in
   one tick; growth = exactly +1 cell per pea; +1 indicator ~1 s; pea count
   never exceeds Spawn Limit; game over only on own body.
+- Field & save state: the harness also covers the adjustable field (input
+  snap, canvas resize, new center, spawn bounds) and the save slot (pause →
+  saved, new game → cleared, restore → paused rehydrate, timer frozen while
+  paused).
+- **No time-sensitive verification:** do not verify by "do X, wait N s,
+  check again" — processing power makes real time between actions
+  unreliable (a 5 s sleep can take several minutes of wall time). Never
+  assume N seconds passed just because you waited. For behavior checks,
+  verify the fact (it did / did not pause) rather than the exact elapsed
+  time; if a precise timing check is required, ask the user first.
 
 ## 7. Multiplayer plan (P2P) — next task, not started yet
 

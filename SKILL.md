@@ -114,6 +114,7 @@ Match the existing style — it's deliberately plain:
 - Images: `loading="lazy"` where a list of many is rendered; `alt` text required; icons referenced by relative path from the asset subfolder.
 - No inline styles except per-row CSS custom properties where animation order is needed (e.g. `style="--flyout-order:N"` in contact.html).
 - All shared styling goes in `docs/style.css` (page-scoped sections already live there: links, contact). New page styles: add a clearly commented section in the same file, or a page-scoped CSS file in the page's own `pages/<Name>/` folder.
+- **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 
 ## 4. Common tasks
 
