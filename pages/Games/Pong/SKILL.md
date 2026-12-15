@@ -3,6 +3,33 @@
 Inventory of what this project does and where each skill lives (all in `game.js`
 unless noted). Plain HTML/CSS/JS — no frameworks, no build step, no dependencies.
 
+## Architecture: schemes, modes, slots (task 66)
+
+The game is built out of three tables so the **number of paddles is dynamic**
+(3/4-paddle modes are a future task — only two-slot modes ship today):
+
+- **`SCHEMES`** — the available control schemes. Human schemes map keys to a
+  direction (`wasd`, `arrows`, `mouse` — a slot may combine several); CPU schemes
+  attach a brain (`easy`/`medium`/`hard` → the `DIFFICULTIES` presets
+  `medium`/`hard`/`expert`). Adding a scheme = one table entry.
+- **`MODES`** — a mode is a list of **slots**: `{ schemes: [ids], wall: 0|1 }`.
+  The wall fixes the paddle's x (0 = left, 1 = right); the schemes decide its
+  control. The slot count is NOT fixed — a 3/4-paddle mode is a new entry in
+  this table (see `pong-test.js`, which registers and plays 3- and 4-slot
+  modes). The current frontend assumes exactly two slots (one per wall).
+- **`slots`** — the live paddle objects, one per slot of the current mode
+  (built by `buildSlots()` on every mode change; paddles are reused per
+  index so positions survive a mode switch). Input (`keyMap`), updating
+  (`updateSlots` → human or CPU), collision, and drawing all iterate over
+  `slots` — nothing else hardcodes a paddle count.
+
+Scoring is **per wall**: the ball passing an edge scores the opposite wall
+(`state.scores[wall]`); paddles sharing a wall score together. The scoreboard
+shows the two walls (the exactly-2 assumption). `wall 0` = the "You/Player 1"
+side, `wall 1` = the "CPU/Player 2" side. `window.__pong` exposes the live
+state/slots + `registerMode`/`setMode` for the test harness (and for future
+multiplayer/dev work).
+
 ## Before you work on a task
 
 **Mark the task as *in progress* first** (in the task tracker) before starting on it, and leave it in progress until it's done or handed off. This prevents multiple agents from working on the same task at the same time.
@@ -26,38 +53,40 @@ The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`, id
 
 ## 2. Controls
 
-- **Mouse / touch** — `mousemove` / `touchmove` set `mouseX` (canvas-scaled); the player paddle eases toward it (`0.35` lerp per frame).
-- **Keyboard** — `W`/`S` + Arrow Up/Down move at 7.5 px/frame; Space = start / pause / resume; R = restart.
-- **Coop ("VS" mode)** — right paddle is a second human: Arrow Up/Down or Numpad 8/2 (see §4). W/S keep driving the left paddle; mouse stays with P1.
-- **Keyboard takes priority** — any movement keypress nulls `mouseX` so the two input schemes never fight.
+- **Mouse / touch** — `mousemove` / `touchmove` set `mouseX` (canvas-scaled); the slot whose scheme has `mouse: true` eases toward it (`0.35` lerp per frame).
+- **Keyboard** — keypresses are routed through `keyMap` (rebuilt per mode): each key drives only the paddle that owns its scheme, at 7.5 px/frame. Space = start / pause / resume; R = restart.
+- **Coop ("VS" mode)** — left slot: wasd + mouse; right slot: arrows/numpad (Arrow Up/Down, Numpad 8/2). In CPU modes the arrows also drive the left (human) paddle (see §4).
+- **Keyboard takes priority** — a keypress on the mouse paddle nulls `mouseX` so the two input schemes never fight.
 - **Selects blur after change** — every toolbar `<select>` blurs on `change`, so arrow keys go to the paddles instead of re-cycling the dropdown.
 
 ## 3. CPU opponent
 
-- **Delayed reaction** — after each player hit the CPU stays put for the preset's `reactFrames` (the main “difficulty lever”).
-- **Conditional tracking** — follows the ball only while `ball.vx > 0`.
-- **Centering** — while the ball moves away (`ball.vx <= 0`) the CPU drifts back to center only on the `hard`/`expert` presets (`returnToCenter: true`). On `medium` (shown as Easy) it stays put; it starts moving only after the player's hit, once `reactFrames` has passed.
-- **Per-rally aim error** — `cpu.error` is a random offset in paddle-height fractions, re-rolled on every player hit.
-- **Step motion** — proportional step (`diff × 0.15`) plus a minimum creep, capped at `cpu.speed` px/frame.
-- **Rally ramp** — every 6th player hit, CPU speed grows by the preset's `ramp`, capped at `speedCap`, to keep long rallies tense.
+Every CPU paddle runs the same wall-aware brain (`updateCpuPaddle`) with its preset from `DIFFICULTIES`; it tracks the ball while it moves toward its own wall (`ball.vx > 0` for wall 1, `ball.vx < 0` for wall 0).
+
+- **Delayed reaction** — after each human hit, every CPU paddle stays put for its preset's `reactFrames` (the main “difficulty lever”).
+- **Conditional tracking** — follows the ball only while it's incoming to its wall.
+- **Centering** — while the ball moves away, the CPU drifts back to center only on the `hard`/`expert` presets (`returnToCenter: true`). On `medium` (shown as Easy) it stays put; it starts moving only after the hit, once `reactFrames` has passed.
+- **Per-rally aim error** — each CPU's `error` is a random offset in paddle-height fractions, re-rolled on every human hit.
+- **Step motion** — proportional step (`diff × 0.15`) plus a minimum creep, capped at the paddle's `cpuSpeed` px/frame.
+- **Rally ramp** — every 6th human hit, each CPU's speed grows by its preset's `ramp`, capped at `speedCap`, to keep long rallies tense.
 
 ## 4. Mode selector (`#difficulty`)
 
-Selector labelled **Mode** in the UI (internal key `#difficulty`). `DIFFICULTIES` presets, applied live via `applyDifficulty()` (safe mid-rally; on game over it refreshes the overlay). Preset keys are unchanged; only the displayed names shifted — old Easy was removed, old Medium is now "Easy", old Hard is "Medium", old Expert is "Hard", and "Human" is now "VS":
+Selector labelled **Mode** in the UI (internal key `#difficulty`). Each entry is a mode in `MODES` — a list of `{schemes, wall}` slots (see the architecture section) — applied live via `applyMode()` (safe mid-rally; on game over it refreshes the overlay). Mode keys are unchanged; display names as before:
 
-| Preset (key) | Shown as | cpuSpeed | reactFrames | aimError | ballSpeed | ramp | speedCap | returnToCenter |
-|---|---|---|---|---|---|---|---|---|
-| medium | Easy | 3.4 | 24 | 0.25 | 5.5 | 0.1 | 4.2 | false |
-| hard | Medium | 4.4 | 12 | 0.12 | 6.5 | 0.15 | 5.2 | true |
-| expert | Hard | 7.5 | 3 | 0.03 | 7.5 | 0.2 | 7.5 | true |
-| human | VS | — (unused) | — | — | 6.5 | — | — | false |
+| Mode (key) | Shown as | Slots (wall: schemes → control) | Serve speed |
+|---|---|---|---|
+| medium | Easy | 0: wasd+arrows+mouse (human) · 1: `easy` (CPU preset `medium`) | 5.5 |
+| hard | Medium | 0: wasd+arrows+mouse (human) · 1: `medium` (CPU preset `hard`) | 6.5 |
+| expert | Hard | 0: wasd+arrows+mouse (human) · 1: `hard` (CPU preset `expert`) | 7.5 |
+| human | VS | 0: wasd+mouse (human) · 1: arrows (human) | 6.5 |
 
-**`human` = local two-player coop ("VS").** `isCoop()` (`currentDifficulty.value === "human"`) routes the right paddle to `updateP2()` instead of the AI: it's driven by `p2keys` (Arrow Up/Down, Numpad 8/2) with the same 7.5 px/frame feel as the player. Consequences:
+**`human` = local two-player coop ("VS"): both slots are human.** `isCoopMode()` (all slots human) drives the labels and cosmetics rules; the right paddle is plain human input via the arrows scheme (Arrow Up/Down, Numpad 8/2) with the same 7.5 px/frame feel. Consequences:
 
-- **Input** — in coop, arrow/numpad keys set `p2keys` (right paddle) and W/S stay on the left; in solo everything drives the left paddle. `keyup` clears both sides so a key held across a mode switch can't stick.
-- **Paddle momentum** — `paddleDeltaAtHit()` uses `cpu.y - cpu.prevY` for P2 (same as P1) in coop, so a flicking P2 paddle can punch/spin the ball too.
-- **CPU logic off** — no reaction delay, aim error, or rally ramp (`paddleHit` skips it; `updateCpu` returns after `updateP2`). The `human` preset's only live field is `ballSpeed` (6.5, same as "Medium").
-- **Scoreboard/overlay** — labels swap to "Player 1" / "Player 2" and game-over titles become "PLAYER 1 WINS!" / "PLAYER 2 WINS!" (both `pointScored` and the `applyDifficulty` game-over refresh).
+- **Input** — each key routes to the paddle that owns its scheme (`keyMap`); `keyup` clears per key, and `buildSlots()` resets input on a mode switch, so a key held across a mode switch can't stick.
+- **Paddle momentum** — `paddleDeltaAtHit(p)` uses the human paddle's actual last-frame movement (`p.y - p.prevY`) in every mode, so a flicking paddle can punch/spin the ball too; a CPU paddle's own `vy` stands in.
+- **CPU logic off** — with no CPU slot there's no reaction delay, aim error, or rally ramp; the `human` preset's only live field is `ballSpeed` (6.5, same as "Medium"), used as the mode's serve speed.
+- **Scoreboard/overlay** — labels swap to "Player 1" / "Player 2" and game-over titles become "PLAYER 1 WINS!" / "PLAYER 2 WINS!" (both `pointScored` and the `applyMode` game-over refresh).
 - **Cosmetics** — coop wins do not count toward `progress.wins` / `bestDifficulty` (`recordWin` skipped), so the right paddle's performance can't farm unlocks; time-played still accrues.
 
 ## 5. Theme selector (`#theme`)
@@ -82,13 +111,13 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 - **Earning** — items unlock at thresholds on `wins`, `beat <difficulty>`, or time played (`playFrames / 60` minutes); checked on every win (`recordWin`) and every 600 ms while a point is in play (`frame` → `checkUnlocks`).
 - **Catalog** — `COSMETICS.paddle` / `COSMETICS.field`, each entry `{id, kind, name, desc, unlock:{key, value}}`; colors live in `PADDLE_SKINS` / `FIELD_SKINS`. Classically unlocked; the rest unlock as you play.
-- **Selection** — toolbar selects `#paddle-skin` / `#field-skin` (locked entries disabled); the player paddle renders with the selected skin (+ glow), the field with its bg/net colors, the CPU paddle stays classic.
+- **Selection** — toolbar selects `#paddle-skin` / `#field-skin` (locked entries disabled); human paddles render with the selected skin (+ glow), the field with its bg/net colors, CPU paddles stay classic.
 - **Overlay** — the `More` button opens the cosmetics overlay (`showCosmeticsOverlay`): progress readout + every item with its locked/unlocked state. It pauses the match while open and restores state on close; mid-rally unlocks show a toast (`showToast`) instead of interrupting, and match-winning unlocks are appended to the game-over overlay.
 - `loadCosmetics()` validates restored data against the catalog (unknown ids dropped, empty lists fall back to `classic`).
 
 ## 7. Rendering (Canvas 2D)
 
-- Field bg + net colors come from the selected field skin; player paddle uses its skin color with a glow shadow. The **classic** skins (the defaults) use the site's default color scheme — field `#111`, net `#88b`, paddle `#bff`, ball/trail `#55f` (the gold theme, see §5).
+- Field bg + net colors come from the selected field skin; human paddles use the selected skin color with a glow shadow (CPU paddles stay classic). The **classic** skins (the defaults) use the site's default color scheme — field `#111`, net `#88b`, paddle `#bff`, ball/trail `#55f` (the gold theme, see §5).
 - Dashed center net + faint center-circle accent (radius 60).
 - Fading ball trail (last 14 positions, shrinking and alpha-faded).
 - Blinking ball during the serve countdown; hidden while paused/ready except the blink.
@@ -103,9 +132,10 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 ## 9. Tunables (change here, not in logic)
 
-- Constants at the top of `game.js`: `PADDLE_W` (12), `PADDLE_H` (90), `PADDLE_MARGIN` (18), `BALL_R` (8), `WIN_SCORE` (7), `ball.speedUp` (0.22), `ball.maxSpeed` (12.5).
+- Constants at the top of `game.js`: `PADDLE_W` (12), `PADDLE_H` (90), `PADDLE_MARGIN` (18), `BALL_R` (8), `WIN_SCORE` (7), `PADDLE_SPEED` (7.5), `ball.speedUp` (0.22), `ball.maxSpeed` (12.5).
 - `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay).
-- `DIFFICULTIES` table (CPU + serve behavior per mode, incl. `returnToCenter`).
+- `SCHEMES` table (control schemes: key mappings + CPU brains) and `MODES` table (modes = lists of `{schemes, wall}` slots).
+- `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter`).
 - `THEMES` table (palette colors).
 - `PADDLE_SKINS` / `FIELD_SKINS` / `COSMETICS` tables (cosmetic colors + unlock thresholds).
 
@@ -113,5 +143,6 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/Pong/Pong.html`.
 - Syntax check without a browser: `node --check game.js`.
+- **Deterministic harness: `node pong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__pong` dev hook: mode building, scheme key routing, wall scoring, game over, and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

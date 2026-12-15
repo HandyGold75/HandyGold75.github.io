@@ -1,0 +1,302 @@
+// Deterministic test harness for pages/Games/Pong/game.js.
+// Stubs just enough DOM to load the real file, then drives its real logic
+// (mode registry, scheme-driven input, ball loop) through the window.__pong
+// dev hook. Proves the paddle count is dynamic: the 3-paddle and 4-paddle
+// modes are registered and played by this harness only — the page still
+// ships exactly-two-slot modes (the frontend's assumption, task 66).
+// Run: node pong-test.js
+"use strict";
+const fs = require("fs");
+const path = require("path");
+
+// ---- minimal DOM stubs the game touches ----
+const ctxCalls = { fillRect: [] };
+const ctxStub = new Proxy(
+  {},
+  {
+    get: (t, p) => {
+      if (p === "fillRect") return (x, y, w, h) => { ctxCalls.fillRect.push([x, y, w, h]); };
+      return t[p] || function () {};
+    },
+  }
+);
+
+function makeEl() {
+  return {
+    style: {},
+    classList: {
+      _s: new Set(),
+      add(c) { this._s.add(c); },
+      remove(c) { this._s.delete(c); },
+      contains(c) { return this._s.has(c); }
+    },
+    listeners: {},
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    focus() {},
+    blur() {},
+    textContent: "",
+    innerHTML: "",
+    value: "",
+    disabled: false,
+    selected: false,
+    appendChild() {},
+    replaceWith() {}
+  };
+}
+const els = {};
+function elById(id) { if (!els[id]) els[id] = makeEl(); return els[id]; }
+
+const canvas = elById("game");
+canvas.width = 800;
+canvas.height = 500;
+canvas.getBoundingClientRect = () => ({ top: 0, height: 500 });
+canvas.getContext = () => ctxStub;
+
+const keydownHandlers = [];
+const keyupHandlers = [];
+const document = {
+  getElementById: elById,
+  createElement: () => makeEl(),
+  querySelector: () => null,
+  body: { appendChild() {} },
+  documentElement: { style: { setProperty() {} } }
+};
+const window = {
+  addEventListener(t, f) {
+    if (t === "keydown") keydownHandlers.push(f);
+    else if (t === "keyup") keyupHandlers.push(f);
+  },
+  requestAnimationFrame: (cb) => { rafCb = cb; return 1; }
+};
+let rafCb = null;
+let virtualNow = 0;
+const performance = { now: () => virtualNow };
+const localStorage = {
+  _d: {},
+  getItem(k) { return Object.prototype.hasOwnProperty.call(this._d, k) ? this._d[k] : null; },
+  setItem(k, v) { this._d[k] = String(v); },
+  removeItem(k) { delete this._d[k]; }
+};
+
+// ---- load the real game file ----
+const gameDir = __dirname;
+const src = fs.readFileSync(path.join(gameDir, "game.js"), "utf8");
+const fn = new Function("window", "document", "performance", "localStorage", "requestAnimationFrame",
+  src + "\n;return window.__pong;");
+const api = fn(window, document, performance, localStorage, window.requestAnimationFrame);
+if (!api) { console.log("FAIL: dev hook missing"); process.exit(1); }
+
+// ---- drive the real rAF loop (deterministic 1-frame steps) ----
+function frameStep() {
+  virtualNow += 1000 / 60; // exactly dt = 1 frame unit
+  const cb = rafCb;
+  rafCb = null;
+  cb(virtualNow);
+}
+function pump(frames) {
+  for (let i = 0; i < frames; i++) frameStep();
+}
+
+// drive the real keydown/keyup handlers (as the browser would)
+function keydown(key, code) {
+  const ev = { key: key, code: code || key, preventDefault() {} };
+  keydownHandlers.forEach((f) => f(ev));
+}
+function keyup(key, code) {
+  const ev = { key: key, code: code || key, preventDefault() {} };
+  keyupHandlers.forEach((f) => f(ev));
+}
+
+let pass = 0, fail = 0;
+function check(name, cond) {
+  if (cond) { pass++; console.log("  ok   " + name); }
+  else { fail++; console.log("  FAIL " + name); }
+}
+const st = () => api.state;
+const sl = () => api.slots();
+const isCpu = (p) => p.kind === "cpu";
+const isHuman = (p) => p.kind === "human";
+const cpuCount = () => sl().filter(isCpu).length;
+const humanCount = () => sl().filter(isHuman).length;
+const label = (id) => String(document.getElementById(id).textContent); // String(): the browser coerces textContent
+
+console.log("== Pong deterministic tests (real game.js) ==");
+
+// --- 1: default mode builds the expected two-slot shape ---
+check("default mode is 'Easy' (medium)", sl().length === 2);
+check("left slot is human, right slot is CPU (Easy)", sl()[0].kind === "human" && sl()[1].kind === "cpu");
+check("CPU preset is 'medium' (the Easy brain)", sl()[1].preset === "medium");
+check("mouse belongs to the human slot (Easy)", !sl()[1].schemes.some((s) => s.mouse) && sl()[0].schemes.some((s) => s.mouse));
+check("scoreboard labels You / CPU", label("score-label-player") === "You" && label("score-label-cpu") === "CPU");
+
+// --- 2: switching modes keeps 2 slots, swaps schemes/brain ---
+api.setMode("expert");
+check("Hard: CPU preset 'expert'", sl()[1].preset === "expert");
+api.setMode("hard");
+check("Medium: CPU preset 'hard'", sl()[1].preset === "hard");
+api.setMode("human");
+check("VS: two humans, no CPU", humanCount() === 2 && cpuCount() === 0);
+check("VS: left keeps mouse, right is arrows", sl()[0].schemes.some((s) => s.mouse) && !sl()[1].schemes.some((s) => s.mouse));
+check("VS: serve speed 6.5", api.ball.baseSpeed === 6.5);
+check("VS: scoreboard labels Player 1 / Player 2", label("score-label-player") === "Player 1" && label("score-label-cpu") === "Player 2");
+api.setMode("medium");
+check("back to Easy: CPU preset 'medium', serve speed 5.5", sl()[1].preset === "medium" && api.ball.baseSpeed === 5.5);
+
+// --- 3: control schemes route keys to the right paddle (VS) ---
+api.setMode("human");
+api.start();
+sl()[0].y = 100;
+sl()[1].y = 300;
+// Arrow keys drive the right paddle in VS (arrows scheme on slot 1)
+keydown("ArrowUp", "ArrowUp");
+pump(10);
+const rightY = sl()[1].y;
+const leftY = sl()[0].y;
+check("VS: ArrowUp moves the right paddle up", rightY < 300 && leftY === 100);
+keyup("ArrowUp", "ArrowUp");
+// W drives the left paddle (wasd scheme on slot 0)
+keydown("w", "KeyW");
+pump(10);
+check("VS: W moves the left paddle up", sl()[0].y < 100 && sl()[1].y === rightY);
+keyup("w", "KeyW");
+// Numpad8 drives the right paddle via the arrows scheme (matched on e.code)
+keydown("8", "Numpad8");
+pump(10);
+check("VS: Numpad8 moves the right paddle up (via e.code)", sl()[1].y < rightY);
+keyup("8", "Numpad8");
+
+// --- 4: same keys in a CPU mode drive only the human paddle ---
+api.setMode("medium");
+api.start();
+sl()[0].y = 100;
+sl()[1].y = 250;
+const cpuY0 = sl()[1].y;
+keydown("ArrowUp", "ArrowUp"); // in Easy, arrows belong to the LEFT (human) paddle
+pump(10);
+check("Easy: ArrowUp drives the human (left) paddle", sl()[0].y < 100);
+keyup("ArrowUp", "ArrowUp");
+check("Easy: ArrowUp did not move the CPU paddle", sl()[1].y === cpuY0);
+
+// --- 5: CPU idle behavior — Easy stays put while the ball moves away ---
+{
+  api.setMode("medium");
+  api.start();
+  pump(60); // serve countdown (55) + a few frames in play
+  st().mode = "playing";
+  api.ball.x = 400; api.ball.y = 250; api.ball.vx = -1; api.ball.vy = 0; // moving away from wall 1
+  sl()[1].reactTimer = 0;
+  const y1 = sl()[1].y;
+  pump(5);
+  check("Easy CPU stays put while the ball moves away", sl()[1].y === y1);
+}
+
+// --- 6: scoring is per wall; ball past an edge scores the opposite wall ---
+{
+  api.setMode("medium");
+  api.start();
+  pump(60);
+  st().scores = [0, 0];
+  st().mode = "playing";
+  api.ball.x = 780; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0;
+  pump(5);
+  check("ball past right edge -> wall 0 scores", st().scores[0] === 1 && st().scores[1] === 0);
+  st().mode = "playing";
+  api.ball.x = 15; api.ball.y = 250; api.ball.vx = -10; api.ball.vy = 0;
+  pump(5);
+  check("ball past left edge -> wall 1 scores", st().scores[0] === 1 && st().scores[1] === 1);
+  check("scores render on the scoreboard", label("score-player") === "1" && label("score-cpu") === "1");
+}
+
+// --- 7: game over at 7, win title per wall ---
+{
+  api.setMode("medium");
+  api.start();
+  st().scores = [6, 0];
+  st().mode = "playing";
+  api.ball.x = 780; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0;
+  pump(5);
+  check("wall 0 reaches 7 -> game over", st().mode === "game_over");
+  check("win title 'YOU WIN!'", label("overlay-title") === "YOU WIN!");
+  api.start();
+  st().scores = [0, 6];
+  st().mode = "playing";
+  api.ball.x = 15; api.ball.y = 250; api.ball.vx = -10; api.ball.vy = 0;
+  pump(5);
+  check("wall 1 reaches 7 -> game over", st().mode === "game_over");
+  check("win title 'CPU WINS'", label("overlay-title") === "CPU WINS");
+}
+
+// --- 8: DYNAMIC count — a 3-paddle mode (a human plus two CPUs on the right wall) ---
+{
+  api.registerMode("3p", { label: "3P", slots: [
+    { schemes: ["wasd"], wall: 0 },
+    { schemes: ["easy"], wall: 1 },
+    { schemes: ["hard"], wall: 1 },
+  ]});
+  api.setMode("3p");
+  check("3-paddle mode: three slots", sl().length === 3);
+  check("3-paddle: one human + two CPUs", humanCount() === 1 && cpuCount() === 2);
+  check("3-paddle: both CPUs on wall 1, human on wall 0", sl().every((p) => (p.wall === 1 ? isCpu(p) : isHuman(p))));
+  check("3-paddle: both CPUs share the right x", sl()[1].x === 800 - 18 - 12 && sl()[2].x === 800 - 18 - 12);
+  // A human hit arms EVERY CPU paddle (both get a reaction delay + aim error).
+  st().mode = "playing";
+  api.ball.x = 300; api.ball.y = 200; api.ball.vx = -8; api.ball.vy = 0; api.ball.spin = 0;
+  sl()[0].y = 200; // human right in front of the ball
+  pump(34); // the ball (8 px/frame from x=300) crosses the human paddle -> hit
+  check("3-paddle: human hit sent the ball right", api.ball.vx > 0);
+  check("3-paddle: both CPUs have a reaction delay now", sl()[1].reactTimer > 0 && sl()[2].reactTimer > 0);
+  // The ball escapes past the right edge: the shared wall (wall 1) gets it.
+  st().scores = [0, 0];
+  st().mode = "playing";
+  sl()[1].y = 0; sl()[2].y = 0; // deterministic: CPUs parked away from the ball
+  api.ball.x = 790; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0;
+  pump(3);
+  check("3-paddle: point scored to the wall the ball passed", st().scores[0] === 1 && st().scores[1] === 0);
+  check("3-paddle: paddles still drawn each frame", ctxCalls.fillRect.length > 0);
+}
+
+// --- 9: DYNAMIC count — a 4-paddle mode (two paddles per wall) ---
+{
+  api.registerMode("4p", { label: "4P", slots: [
+    { schemes: ["wasd"], wall: 0 },
+    { schemes: ["easy"], wall: 0 },
+    { schemes: ["hard"], wall: 1 },
+    { schemes: ["arrows"], wall: 1 },
+  ]});
+  api.setMode("4p");
+  check("4-paddle mode: four slots", sl().length === 4);
+  check("4-paddle: two paddles per wall", sl().filter((p) => p.wall === 0).length === 2 && sl().filter((p) => p.wall === 1).length === 2);
+  check("4-paddle: wall 0 mixes a human + a CPU", sl().filter((p) => p.wall === 0).some(isHuman) && sl().filter((p) => p.wall === 0).some(isCpu));
+  check("4-paddle: wall-0 CPU is preset 'medium' (easy)", sl()[1].kind === "cpu" && sl()[1].preset === "medium");
+  // Keyboard routing across four paddles: W (wasd, slot 0) vs ArrowUp (arrows, slot 3)
+  api.start();
+  sl()[0].y = 100;
+  sl()[3].y = 300;
+  keydown("w", "KeyW");
+  keydown("ArrowUp", "ArrowUp");
+  pump(10);
+  check("4-paddle: W moved slot 0 up", sl()[0].y < 100);
+  check("4-paddle: ArrowUp moved slot 3 up", sl()[3].y < 300);
+  keyup("w", "KeyW");
+  keyup("ArrowUp", "ArrowUp");
+  // A hit by the wall-1 human (arrows paddle) arms the wall-0 CPU.
+  st().mode = "playing";
+  sl()[2].y = 0; // park the wall-1 CPU so only the human paddle can be hit
+  api.ball.x = 770; api.ball.y = 300; api.ball.vx = 8; api.ball.vy = 0;
+  sl()[3].y = 290;
+  pump(1);
+  check("4-paddle: wall-1 human hit armed the wall-0 CPU (reactTimer set)", sl()[1].reactTimer > 0);
+}
+
+// --- 10: dropping back to a smaller mode rebuilds cleanly, no residue ---
+{
+  api.setMode("medium");
+  check("back to 2 slots after a 4-slot mode (surplus dropped)", sl().length === 2);
+  check("left slot wall 0, right slot wall 1 (wall re-mapped)", sl()[0].wall === 0 && sl()[1].wall === 1);
+  check("right slot is the CPU again", sl()[1].kind === "cpu" && sl()[1].x === 800 - 18 - 12);
+  api.reset();
+  check("reset: ready screen with paddles centered", st().mode === "ready" && sl().every((p) => p.y === 500 / 2 - 90 / 2));
+}
+
+console.log("== " + pass + " passed, " + fail + " failed ==");
+process.exit(fail === 0 ? 0 : 1);

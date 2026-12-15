@@ -22,6 +22,7 @@ const PADDLE_H = 90;
 const PADDLE_MARGIN = 18;
 const BALL_R = 8;
 const WIN_SCORE = 7;
+const PADDLE_SPEED = 7.5; // human paddle travel, px per frame at 60fps
 
 const STATE = {
   READY: "ready",
@@ -32,43 +33,52 @@ const STATE = {
 };
 
 // ---------- Game state ----------
+// Scores are per wall (0 = left, 1 = right). A point goes to the wall the
+// ball passed on the opposite side; paddles sharing a wall score together.
+// The current scoreboard displays the two walls (exactly-2 assumption).
 const state = {
   mode: STATE.READY,
-  scorePlayer: 0,
-  scoreCpu: 0,
-  serveTo: 1, // 1 = ball goes right (toward CPU), -1 = left (toward player)
+  scores: [0, 0],
+  serveTo: 1, // 1 = ball goes right (toward wall 1), -1 = left (toward wall 0)
   serveTimer: 0,
   rally: 0,
+  winnerWall: -1, // wall that took the match when GAME_OVER, else -1
   trail: [],
 };
 
-const player = {
-  x: PADDLE_MARGIN,
-  y: H / 2 - PADDLE_H / 2,
-  vy: 0,
-  prevY: H / 2 - PADDLE_H / 2,
-  targetY: H / 2 - PADDLE_H / 2,
+// ---------- Control schemes ----------
+// A scheme is either a human input mapping (keys per direction, optionally
+// the mouse) or a CPU brain (one of the DIFFICULTIES presets below). Modes
+// (§Mode registry) attach schemes to walls; input, updating and drawing are
+// all driven by the scheme, so adding a scheme is one table entry plus a
+// reference from a mode — nothing else changes.
+const SCHEMES = {
+  wasd: { kind: "human", up: ["w", "W"], down: ["s", "S"] },
+  arrows: { kind: "human", up: ["ArrowUp", "Numpad8"], down: ["ArrowDown", "Numpad2"] },
+  mouse: { kind: "human", mouse: true },
+  // The CPU schemes are the "easy / medium / hard" brains. The task's naming
+  // (easy/medium/hard) maps onto the preset keys, whose display names shifted
+  // (see DIFFICULTIES): scheme "easy" runs the preset shown as "Easy".
+  easy: { kind: "cpu", preset: "medium" },
+  medium: { kind: "cpu", preset: "hard" },
+  hard: { kind: "cpu", preset: "expert" },
 };
 
-// ---------- Mode ----------
-// The selector is labelled "Mode" in the UI; "difficulty" is kept as the
-// internal name for the CPU presets. Preset keys are unchanged — only the
-// display names shifted (old Medium is now "Easy", old Hard is now
-// "Medium", old Expert is now "Hard").
+// ---------- CPU presets ----------
 // cpuSpeed: paddle travel speed (px per frame at 60fps)
-// reactFrames: how long the CPU stays put after the player hits before it reacts
+// reactFrames: how long the CPU stays put after the other side hits, before it reacts
 // aimError: random vertical aim offset, as a fraction of paddle height
-// ballSpeed: base speed for serves on this difficulty
+// ballSpeed: base speed for serves against this brain
 // ramp / speedCap: how much the CPU speeds up during long rallies
 // returnToCenter: does the CPU drift back to center while the ball moves away
 const DIFFICULTIES = {
-  medium: { cpuSpeed: 3.4, reactFrames: 24, aimError: 0.25, ballSpeed: 5.5, ramp: 0.1,  speedCap: 4.2, returnToCenter: false },
-  hard:   { cpuSpeed: 4.4, reactFrames: 12, aimError: 0.12, ballSpeed: 6.5, ramp: 0.15, speedCap: 5.2, returnToCenter: true },
-  expert: { cpuSpeed: 7.5, reactFrames: 3,  aimError: 0.03, ballSpeed: 7.5, ramp: 0.2,  speedCap: 7.5, returnToCenter: true },
-  // "human" is local two-player coop ("VS" mode): the right paddle is driven
-  // by a second human, so the CPU fields are unused — only ballSpeed (serve
+  medium: { cpuSpeed: 3.4, reactFrames: 24, aimError: 0.25, ballSpeed: 5.5, ramp: 0.1, speedCap: 4.2, returnToCenter: false },
+  hard: { cpuSpeed: 4.4, reactFrames: 12, aimError: 0.12, ballSpeed: 6.5, ramp: 0.15, speedCap: 5.2, returnToCenter: true },
+  expert: { cpuSpeed: 7.5, reactFrames: 3, aimError: 0.03, ballSpeed: 7.5, ramp: 0.2, speedCap: 7.5, returnToCenter: true },
+  // "human" is local two-player ("VS"): the right paddle is driven by a
+  // second human, so the CPU fields are unused — only ballSpeed (serve
   // speed) matters.
-  human:  { cpuSpeed: 7.5, reactFrames: 0,  aimError: 0,    ballSpeed: 6.5, ramp: 0.15, speedCap: 6.5, returnToCenter: false },
+  human: { cpuSpeed: 7.5, reactFrames: 0, aimError: 0, ballSpeed: 6.5, ramp: 0.15, speedCap: 6.5, returnToCenter: false },
 };
 const DIFFICULTY_NAMES = {
   medium: "Easy",
@@ -77,42 +87,148 @@ const DIFFICULTY_NAMES = {
   human: "VS",
 };
 const DIFFICULTY_ORDER = ["medium", "hard", "expert"];
-const currentDifficulty = { value: "medium" };
-const cpu = {
-  x: W - PADDLE_MARGIN - PADDLE_W,
-  y: H / 2 - PADDLE_H / 2,
-  vy: 0,
-  prevY: H / 2 - PADDLE_H / 2, // paddle-momentum source in coop mode
-  speed: 4.1, // px per frame at 60fps
-  reactTimer: 0, // frames left until the CPU reacts to the player's hit
-  error: 0, // aim offset for the current rally (fraction of paddle height)
-};
 
-function applyDifficulty(name) {
-  const preset = DIFFICULTIES[name];
-  if (!preset) return;
-  currentDifficulty.value = name;
-  const coop = name === "human";
-  cpu.speed = preset.cpuSpeed;
-  cpu.reactTimer = 0;
-  cpu.error = 0;
-  ball.baseSpeed = preset.ballSpeed;
-  if (state.mode !== STATE.PLAYING) ball.speed = preset.ballSpeed;
-  // Right paddle is a second human, not the AI.
-  scoreLabelPlayerEl.textContent = coop ? "Player 1" : "You";
-  scoreLabelCpuEl.textContent = coop ? "Player 2" : "CPU";
+// ---------- Mode registry ----------
+// A mode is a list of slots: { schemes: [scheme ids], wall: 0 | 1 }. The
+// wall fixes the paddle's x; the attached schemes decide its control (a
+// human slot may combine several input schemes, a CPU slot carries its
+// brain). The slot count is NOT fixed — modes for 3/4 paddles are added by
+// extending this table (task 52). The current frontend assumes exactly two
+// slots (one per wall), so the displayed modes keep that shape.
+const MODES = {
+  medium: { label: "Easy", slots: [
+    { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
+    { schemes: ["easy"], wall: 1 },
+  ]},
+  hard: { label: "Medium", slots: [
+    { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
+    { schemes: ["medium"], wall: 1 },
+  ]},
+  expert: { label: "Hard", slots: [
+    { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
+    { schemes: ["hard"], wall: 1 },
+  ]},
+  human: { label: "VS", ballSpeed: 6.5, slots: [
+    { schemes: ["wasd", "mouse"], wall: 0 },
+    { schemes: ["arrows"], wall: 1 },
+  ]},
+};
+const currentMode = { value: "medium" };
+
+// ---------- Slots (the live paddles) ----------
+// One paddle object per slot of the current mode. Paddles are reused across
+// mode switches (same wall) so a mid-rally mode change keeps positions.
+let slots = [];
+
+function makePaddle(wall) {
+  return {
+    wall,
+    x: wall === 0 ? PADDLE_MARGIN : W - PADDLE_MARGIN - PADDLE_W,
+    y: H / 2 - PADDLE_H / 2,
+    vy: 0,
+    prevY: H / 2 - PADDLE_H / 2, // paddle-momentum source
+    targetY: H / 2 - PADDLE_H / 2,
+    input: { up: false, down: false },
+    schemes: [], // resolved SCHEMES entries
+    kind: "human", // "human" | "cpu"
+    preset: null, // cpu: DIFFICULTIES key
+    // per-CPU brain state
+    cpuSpeed: 0,
+    reactTimer: 0, // frames left until this CPU reacts to the last hit
+    error: 0, // aim offset for the current rally (fraction of paddle height)
+  };
+}
+
+// (Re)build the paddles from the current mode's slots. Existing paddles are
+// kept (positions survive a mode switch); new ones are created, surplus are
+// dropped. Re-resolves schemes/brain and clears stale key state.
+function buildSlots() {
+  const mode = MODES[currentMode.value];
+  if (!mode) return;
+  const prev = slots;
+  slots = mode.slots.map((spec, i) => {
+    const p = prev[i] || makePaddle(spec.wall);
+    if (p.wall !== spec.wall) {
+      p.wall = spec.wall;
+      p.x = spec.wall === 0 ? PADDLE_MARGIN : W - PADDLE_MARGIN - PADDLE_W;
+    }
+    p.schemes = spec.schemes.map((id) => SCHEMES[id]).filter(Boolean);
+    const cpuScheme = p.schemes.find((s) => s.kind === "cpu");
+    p.kind = cpuScheme ? "cpu" : "human";
+    p.preset = cpuScheme ? cpuScheme.preset : null;
+    p.input = { up: false, down: false }; // keys from the old mode can't stick
+    if (p.kind === "cpu") {
+      p.cpuSpeed = DIFFICULTIES[p.preset].cpuSpeed;
+      p.reactTimer = 0;
+      p.error = 0;
+    }
+    return p;
+  });
+  rebuildKeyMap();
+}
+
+// Key -> {paddle, dir} lookup for the current mode (both e.key and e.code
+// are tried). A key drives only the paddle that owns its scheme, so "W" can
+// mean different paddles in different modes without special-casing.
+let keyMap = {};
+function rebuildKeyMap() {
+  keyMap = {};
+  for (const p of slots) {
+    if (p.kind !== "human") continue;
+    for (const s of p.schemes) {
+      for (const k of s.up || []) if (!keyMap[k]) keyMap[k] = { paddle: p, dir: "up" };
+      for (const k of s.down || []) if (!keyMap[k]) keyMap[k] = { paddle: p, dir: "down" };
+    }
+  }
+}
+
+// The paddle that follows the mouse (its human scheme has the mouse flag);
+// null when no slot claims it.
+function mousePaddle() {
+  for (const p of slots) {
+    if (p.kind === "human" && p.schemes.some((s) => s.mouse)) return p;
+  }
+  return null;
+}
+
+const isCoopMode = () => slots.length > 0 && slots.every((p) => p.kind === "human");
+
+// Side (wall) names for the scoreboard: the two displayed sides are wall 0
+// (left) and wall 1 (right).
+function sideLabel(wall) {
+  const coop = isCoopMode();
+  if (wall === 0) return coop ? "Player 1" : "You";
+  return coop ? "Player 2" : "CPU";
+}
+
+function applyMode(name) {
+  const mode = MODES[name];
+  if (!mode) return;
+  currentMode.value = name;
+  buildSlots();
+  const cpu = slots.find((p) => p.kind === "cpu");
+  // Serve speed: the CPU brain's ballSpeed, or the mode's own for all-human
+  // modes (VS uses the "human" preset's 6.5).
+  ball.baseSpeed = cpu ? DIFFICULTIES[cpu.preset].ballSpeed : mode.ballSpeed || 6;
+  if (state.mode !== STATE.PLAYING) ball.speed = ball.baseSpeed;
+  // Side labels + game-over overlay refresh (a mode change is safe
+  // mid-rally).
+  scoreLabelPlayerEl.textContent = sideLabel(0);
+  scoreLabelCpuEl.textContent = sideLabel(1);
   if (state.mode === STATE.GAME_OVER) {
     updateScores();
-    const p1Won = state.scorePlayer > state.scoreCpu;
-    const title = coop
-      ? (p1Won ? "PLAYER 1 WINS!" : "PLAYER 2 WINS!")
-      : p1Won ? "YOU WIN!" : "CPU WINS";
     showOverlay(
-      title,
-      `Final score ${state.scorePlayer} – ${state.scoreCpu}<br>${DIFFICULTY_NAMES[name]} selected.`,
+      winTitle(state.winnerWall),
+      `Final score ${state.scores[0]} – ${state.scores[1]}<br>${mode.label} selected.`,
       "Play again"
     );
   }
+}
+
+function winTitle(winnerWall) {
+  const coop = isCoopMode();
+  if (winnerWall === 0) return coop ? "PLAYER 1 WINS!" : "YOU WIN!";
+  return coop ? "PLAYER 2 WINS!" : "CPU WINS";
 }
 
 const ball = {
@@ -127,29 +243,21 @@ const ball = {
   spin: 0, // per-frame vertical nudge left over from the last paddle hit
 };
 
-const keys = { up: false, down: false };
-// Coop mode ("VS"): the right paddle is driven by a second human with the
-// arrow keys or the numpad (Up/8 up, Down/2 down).
-const p2keys = { up: false, down: false };
-const isCoop = () => currentDifficulty.value === "human"; // "VS" mode in the UI
 let mouseX = null;
 
 // ---------- Paddle momentum ----------
 // A moving paddle "punches" the ball a little in the direction it was
-// traveling on contact. The player's contribution is the paddle's actual
-// movement last frame (so lag spikes / bot-fast flicks can't be exploited),
-// and the CPU's is its own velocity.
+// traveling on contact. A human paddle's contribution is its actual
+// movement last frame (so lag spikes / bot-fast flicks can't be exploited);
+// a CPU paddle's is its own velocity.
 // transfer: fraction turned into extra ball vy
 // maxPunch: hard cap on that extra vy, so extreme paddle velocities cannot
 //           be abused
 // spinFactor / decay: a small residual spin so the ball curves a bit in flight
 const MOMENTUM = { transfer: 0.22, maxPunch: 2.6, spinFactor: 0.05, decay: 0.96 };
 
-function paddleDeltaAtHit(isPlayer) {
-  if (isPlayer) return player.y - player.prevY;
-  // In coop the right paddle is player-driven, so use its actual last-frame
-  // movement like P1 does; in solo the CPU's own velocity stands in.
-  return isCoop() ? cpu.y - cpu.prevY : cpu.vy;
+function paddleDeltaAtHit(p) {
+  return p.kind === "human" ? p.y - p.prevY : p.vy;
 }
 
 function clamp(v, min, max) {
@@ -176,21 +284,13 @@ canvas.addEventListener(
 );
 
 window.addEventListener("keydown", (e) => {
-  const upKey = e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.code === "Numpad8";
-  const downKey = e.key === "ArrowDown" || e.key === "s" || e.key === "S" || e.code === "Numpad2";
-  // In coop the arrow keys / numpad drive the right paddle (player 2);
-  // W/S keep driving the left. In solo every scheme drives the left paddle.
-  const usesP2 = isCoop() && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.code === "Numpad8" || e.code === "Numpad2");
-  if (usesP2) {
-    if (upKey) p2keys.up = true;
-    else if (downKey) p2keys.down = true;
-  } else if (upKey) {
-    keys.up = true;
-    mouseX = null; // keyboard takes over
-  } else if (downKey) {
-    keys.down = true;
-    mouseX = null;
-  } else if (e.key === " ") {
+  const map = keyMap[e.key] || keyMap[e.code];
+  if (map) {
+    map.paddle.input[map.dir] = true;
+    if (map.paddle === mousePaddle()) mouseX = null; // keyboard takes over
+    return;
+  }
+  if (e.key === " ") {
     e.preventDefault();
     togglePauseOrStart();
   } else if (e.key === "r" || e.key === "R") {
@@ -199,17 +299,8 @@ window.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("keyup", (e) => {
-  const upKey = e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.code === "Numpad8";
-  const downKey = e.key === "ArrowDown" || e.key === "s" || e.key === "S" || e.code === "Numpad2";
-  // Clear on both sides so a key held while switching modes can't stick.
-  if (upKey) {
-    keys.up = false;
-    p2keys.up = false;
-  }
-  if (downKey) {
-    keys.down = false;
-    p2keys.down = false;
-  }
+  const map = keyMap[e.key] || keyMap[e.code];
+  if (map) map.paddle.input[map.dir] = false;
 });
 
 startBtn.addEventListener("click", () => {
@@ -222,8 +313,8 @@ startBtn.addEventListener("click", () => {
 
 // ---------- Flow control ----------
 function startGame() {
-  state.scorePlayer = 0;
-  state.scoreCpu = 0;
+  state.scores = [0, 0];
+  state.winnerWall = -1;
   updateScores();
   hideOverlay();
   prepareServe(1);
@@ -231,11 +322,15 @@ function startGame() {
 
 function resetGame() {
   state.mode = STATE.READY;
-  state.scorePlayer = 0;
-  state.scoreCpu = 0;
+  state.scores = [0, 0];
+  state.winnerWall = -1;
   updateScores();
-  player.y = H / 2 - PADDLE_H / 2;
-  cpu.y = H / 2 - PADDLE_H / 2;
+  for (const p of slots) {
+    p.y = H / 2 - PADDLE_H / 2;
+    p.vy = 0;
+    p.prevY = p.y;
+    p.input = { up: false, down: false };
+  }
   ball.x = W / 2;
   ball.y = H / 2;
   ball.vx = 0;
@@ -286,31 +381,28 @@ function launchBall() {
   state.mode = STATE.PLAYING;
 }
 
-function pointScored(side) {
-  if (side === "player") {
-    state.scorePlayer++;
-    state.serveTo = -1; // loser serves: ball goes to CPU
-  } else {
-    state.scoreCpu++;
-    state.serveTo = 1;
-  }
+function pointScored(winnerWall) {
+  state.scores[winnerWall]++;
+  // The serve goes to the side that just scored.
+  state.serveTo = winnerWall === 1 ? 1 : -1;
   updateScores();
 
-  if (state.scorePlayer >= WIN_SCORE || state.scoreCpu >= WIN_SCORE) {
+  const winner = state.scores.findIndex((s) => s >= WIN_SCORE);
+  if (winner >= 0) {
     state.mode = STATE.GAME_OVER;
+    state.winnerWall = winner;
     ball.vx = 0;
     ball.vy = 0;
     ball.spin = 0;
-    const won = state.scorePlayer >= WIN_SCORE;
-    const coop = isCoop();
-    if (won && !coop) recordWin(); // coop matches don't count as wins for cosmetics
+    const coop = isCoopMode();
+    if (winner === 0 && !coop) recordWin(); // coop matches don't count as wins for cosmetics
     let extra = "";
     if (recentUnlocks.length) {
       extra = "<br>\u2728 New item unlocked: " + recentUnlocks.splice(0).map((i) => i.name).join(", ");
     }
     showOverlay(
-      coop ? (won ? "PLAYER 1 WINS!" : "PLAYER 2 WINS!") : won ? "YOU WIN!" : "CPU WINS",
-      `Final score ${state.scorePlayer} – ${state.scoreCpu}${extra}`,
+      winTitle(winner),
+      `Final score ${state.scores[0]} – ${state.scores[1]}${extra}`,
       "Play again"
     );
   } else {
@@ -319,8 +411,8 @@ function pointScored(side) {
 }
 
 function updateScores() {
-  scorePlayerEl.textContent = state.scorePlayer;
-  scoreCpuEl.textContent = state.scoreCpu;
+  scorePlayerEl.textContent = state.scores[0];
+  scoreCpuEl.textContent = state.scores[1];
 }
 
 // ---------- Overlay ----------
@@ -336,93 +428,82 @@ function hideOverlay() {
 }
 
 // ---------- Update ----------
-function updatePlayer(dt) {
-  const speed = 7.5; // px per frame at 60fps
-  player.prevY = player.y;
-  if (keys.up) {
-    player.y -= speed * dt;
-    player.vy = -speed;
-  } else if (keys.down) {
-    player.y += speed * dt;
-    player.vy = speed;
-  } else if (mouseX !== null) {
-    player.targetY = mouseX - PADDLE_H / 2;
-    player.y += (player.targetY - player.y) * Math.min(1, 0.35 * dt);
-    player.vy = (player.targetY - player.y) * 0.35;
-  } else {
-    player.vy *= Math.pow(0.9, dt);
+// Drive every paddle of the current mode from its own scheme.
+function updateSlots(dt) {
+  for (const p of slots) {
+    p.prevY = p.y;
+    if (p.kind === "human") updateHumanPaddle(p, dt);
+    else updateCpuPaddle(p, dt);
   }
-  player.y = Math.max(0, Math.min(H - PADDLE_H, player.y));
 }
 
-// Coop: the right paddle is driven by a second human (arrow keys / numpad).
-// Same feel as updatePlayer.
-function updateP2(dt) {
-  const speed = 7.5; // px per frame at 60fps
-  cpu.prevY = cpu.y;
-  if (p2keys.up) {
-    cpu.y -= speed * dt;
-    cpu.vy = -speed;
-  } else if (p2keys.down) {
-    cpu.y += speed * dt;
-    cpu.vy = speed;
+function updateHumanPaddle(p, dt) {
+  if (p.input.up) {
+    p.y -= PADDLE_SPEED * dt;
+    p.vy = -PADDLE_SPEED;
+  } else if (p.input.down) {
+    p.y += PADDLE_SPEED * dt;
+    p.vy = PADDLE_SPEED;
+  } else if (p === mousePaddle() && mouseX !== null) {
+    p.targetY = mouseX - PADDLE_H / 2;
+    p.y += (p.targetY - p.y) * Math.min(1, 0.35 * dt);
+    p.vy = (p.targetY - p.y) * 0.35;
   } else {
-    cpu.vy *= Math.pow(0.9, dt);
+    p.vy *= Math.pow(0.9, dt);
   }
-  cpu.y = Math.max(0, Math.min(H - PADDLE_H, cpu.y));
+  p.y = Math.max(0, Math.min(H - PADDLE_H, p.y));
 }
 
-function updateCpu(dt) {
-  if (isCoop()) {
-    updateP2(dt);
-    return;
-  }
-  // Late reaction: right after the player's hit the CPU simply stays put,
+// CPU brain per paddle. Same logic as the classic single-CPU version, but
+// wall-aware: a wall-0 CPU tracks the ball while it moves left.
+function updateCpuPaddle(p, dt) {
+  // Late reaction: right after the other side's hit the CPU simply stays put,
   // longer on easy. Then it starts tracking the ball.
-  if (cpu.reactTimer > 0) {
-    cpu.reactTimer -= dt;
-    cpu.vy = 0;
+  if (p.reactTimer > 0) {
+    p.reactTimer -= dt;
+    p.vy = 0;
     return;
   }
 
-  const preset = DIFFICULTIES[currentDifficulty.value];
+  const preset = DIFFICULTIES[p.preset];
+  const incoming = p.wall === 1 ? ball.vx > 0 : ball.vx < 0;
 
   // Presets with returnToCenter: false ("Easy"/"Medium"): no drift back to
   // center. While the ball is moving away the CPU stays put; it only starts
-  // moving after the player's hit, once the reaction delay is over.
-  if (!preset.returnToCenter && ball.vx <= 0) {
-    cpu.vy = 0;
+  // moving after the other side's hit, once the reaction delay is over.
+  if (!preset.returnToCenter && !incoming) {
+    p.vy = 0;
     return;
   }
 
   // Presets with returnToCenter: true ("Medium"/"Hard"): track the ball when
-  // it's coming toward the CPU, otherwise drift back to center.
+  // it's coming, otherwise drift back to center.
   let target = H / 2 - PADDLE_H / 2;
-  if (ball.vx > 0) {
-    const aimY = ball.y + cpu.error * PADDLE_H;
+  if (incoming) {
+    const aimY = ball.y + p.error * PADDLE_H;
     target = aimY - PADDLE_H / 2;
   }
-  const diff = target - cpu.y;
-  const maxStep = cpu.speed * dt;
+  const diff = target - p.y;
+  const maxStep = p.cpuSpeed * dt;
   if (Math.abs(diff) > 4) {
     const step = Math.max(-maxStep, Math.min(maxStep, diff * 0.15 * dt + Math.sign(diff) * 0.4 * dt));
-    cpu.y += Math.max(-maxStep, Math.min(maxStep, step));
-    cpu.vy = Math.max(-maxStep, Math.min(maxStep, step));
+    p.y += Math.max(-maxStep, Math.min(maxStep, step));
+    p.vy = Math.max(-maxStep, Math.min(maxStep, step));
   } else {
-    cpu.vy *= 0.8;
+    p.vy *= 0.8;
   }
-  cpu.y = Math.max(0, Math.min(H - PADDLE_H, cpu.y));
+  p.y = Math.max(0, Math.min(H - PADDLE_H, p.y));
 }
 
-function paddleHit(paddle, isPlayer) {
+function paddleHit(p) {
   // Relative position: -1 (hit top) .. +1 (hit bottom)
-  const rel = (ball.y - (paddle.y + PADDLE_H / 2)) / (PADDLE_H / 2 + BALL_R);
+  const rel = (ball.y - (p.y + PADDLE_H / 2)) / (PADDLE_H / 2 + BALL_R);
   const clamped = Math.max(-1, Math.min(1, rel));
   const maxAngle = (50 * Math.PI) / 180;
   const angle = clamped * maxAngle;
 
   ball.speed = Math.min(ball.maxSpeed, ball.speed + ball.speedUp);
-  const direction = isPlayer ? 1 : -1;
+  const direction = p.wall === 0 ? 1 : -1;
   ball.vx = Math.cos(angle) * ball.speed * direction;
   ball.vy = Math.sin(angle) * ball.speed;
 
@@ -430,7 +511,7 @@ function paddleHit(paddle, isPlayer) {
   // it was traveling. The punch is capped (maxPunch) and the total speed is
   // clamped to maxSpeed, so extreme paddle velocities cannot be abused.
   const punchV = clamp(
-    paddleDeltaAtHit(isPlayer) * MOMENTUM.transfer,
+    paddleDeltaAtHit(p) * MOMENTUM.transfer,
     -MOMENTUM.maxPunch,
     MOMENTUM.maxPunch
   );
@@ -444,15 +525,17 @@ function paddleHit(paddle, isPlayer) {
   }
   state.rally++;
 
-  if (isPlayer && !isCoop()) {
-    const preset = DIFFICULTIES[currentDifficulty.value];
-    // The CPU needs a moment before it starts tracking this return.
-    cpu.reactTimer = preset.reactFrames;
-    // Fresh aim error for the return.
-    cpu.error = (Math.random() * 2 - 1) * preset.aimError;
-    // Slight speed-up for long rallies to keep the match fair but tense.
-    if (state.rally % 6 === 0) {
-      cpu.speed = Math.min(preset.speedCap, cpu.speed + preset.ramp);
+  if (p.kind === "human") {
+    // Every CPU needs a moment before it starts tracking this return, and
+    // gets a fresh aim error; long rallies ramp its speed (fair but tense).
+    for (const c of slots) {
+      if (c.kind !== "cpu") continue;
+      const preset = DIFFICULTIES[c.preset];
+      c.reactTimer = preset.reactFrames;
+      c.error = (Math.random() * 2 - 1) * preset.aimError;
+      if (state.rally % 6 === 0) {
+        c.cpuSpeed = Math.min(preset.speedCap, c.cpuSpeed + preset.ramp);
+      }
     }
   }
 }
@@ -477,33 +560,36 @@ function updateBall(dt) {
     ball.vy = -Math.abs(ball.vy);
   }
 
-  // Player paddle (left)
-  if (
-    ball.vx < 0 &&
-    ball.x - BALL_R <= player.x + PADDLE_W &&
-    ball.x - BALL_R >= player.x - 6 &&
-    ball.y >= player.y - BALL_R &&
-    ball.y <= player.y + PADDLE_H + BALL_R
-  ) {
-    ball.x = player.x + PADDLE_W + BALL_R;
-    paddleHit(player, true);
+  // Paddles, any number, on either wall
+  for (const p of slots) {
+    if (p.wall === 0) {
+      if (
+        ball.vx < 0 &&
+        ball.x - BALL_R <= p.x + PADDLE_W &&
+        ball.x - BALL_R >= p.x - 6 &&
+        ball.y >= p.y - BALL_R &&
+        ball.y <= p.y + PADDLE_H + BALL_R
+      ) {
+        ball.x = p.x + PADDLE_W + BALL_R;
+        paddleHit(p);
+      }
+    } else {
+      if (
+        ball.vx > 0 &&
+        ball.x + BALL_R >= p.x &&
+        ball.x + BALL_R <= p.x + PADDLE_W + 6 &&
+        ball.y >= p.y - BALL_R &&
+        ball.y <= p.y + PADDLE_H + BALL_R
+      ) {
+        ball.x = p.x - BALL_R;
+        paddleHit(p);
+      }
+    }
   }
 
-  // CPU paddle (right)
-  if (
-    ball.vx > 0 &&
-    ball.x + BALL_R >= cpu.x &&
-    ball.x + BALL_R <= cpu.x + PADDLE_W + 6 &&
-    ball.y >= cpu.y - BALL_R &&
-    ball.y <= cpu.y + PADDLE_H + BALL_R
-  ) {
-    ball.x = cpu.x - BALL_R;
-    paddleHit(cpu, false);
-  }
-
-  // Scoring
-  if (ball.x < -BALL_R * 2) pointScored("cpu");
-  else if (ball.x > W + BALL_R * 2) pointScored("player");
+  // Scoring: the ball passed the paddles on the opposite wall.
+  if (ball.x < -BALL_R * 2) pointScored(1);
+  else if (ball.x > W + BALL_R * 2) pointScored(0);
 }
 
 // ---------- Themes ----------
@@ -512,10 +598,10 @@ function updateBall(dt) {
 // colors in draw() — re-theming those is a separate task.
 const THEMES = {
   midnight: { bg: "#0b0e14", surface: "#11151f", border: "#232a3a", text: "#e8ecf4", muted: "#8b94a8", accent: "#4cc9f0", btnText: "#04121a", overlay: "rgba(7, 9, 14, 0.72)" },
-  classic:  { bg: "#f4f4f4", surface: "#ffffff", border: "#c9c9c9", text: "#161616", muted: "#6b6b6b", accent: "#111111", btnText: "#ffffff", overlay: "rgba(255, 255, 255, 0.78)" },
-  ember:    { bg: "#170f0d", surface: "#221512", border: "#3d2a22", text: "#f6e9df", muted: "#b08e79", accent: "#ff7a3c", btnText: "#211007", overlay: "rgba(20, 12, 10, 0.75)" },
-  ocean:    { bg: "#071018", surface: "#0d1a24", border: "#1e3446", text: "#d9edf5", muted: "#7fa3b5", accent: "#2dd4bf", btnText: "#04211c", overlay: "rgba(4, 14, 20, 0.78)" },
-  gold:     { bg: "#111111", surface: "#222222", border: "#333333", text: "#fbdf56", muted: "#8888bb", accent: "#5555ff", btnText: "#111111", overlay: "rgba(10, 10, 10, 0.78)" },
+  classic: { bg: "#f4f4f4", surface: "#ffffff", border: "#c9c9c9", text: "#161616", muted: "#6b6b6b", accent: "#111111", btnText: "#ffffff", overlay: "rgba(255, 255, 255, 0.78)" },
+  ember: { bg: "#170f0d", surface: "#221512", border: "#3d2a22", text: "#f6e9df", muted: "#b08e79", accent: "#ff7a3c", btnText: "#211007", overlay: "rgba(20, 12, 10, 0.75)" },
+  ocean: { bg: "#071018", surface: "#0d1a24", border: "#1e3446", text: "#d9edf5", muted: "#7fa3b5", accent: "#2dd4bf", btnText: "#04211c", overlay: "rgba(4, 14, 20, 0.78)" },
+  gold: { bg: "#111111", surface: "#222222", border: "#333333", text: "#fbdf56", muted: "#8888bb", accent: "#5555ff", btnText: "#111111", overlay: "rgba(10, 10, 10, 0.78)" },
 };
 
 function applyTheme(name) {
@@ -665,8 +751,11 @@ function showToast(msg) {
 
 function recordWin() {
   progress.wins += 1;
-  const diffIdx = DIFFICULTY_ORDER.indexOf(currentDifficulty.value);
-  if (diffIdx > progress.bestDifficulty) progress.bestDifficulty = diffIdx;
+  const cpu = slots.find((p) => p.kind === "cpu");
+  if (cpu) {
+    const diffIdx = DIFFICULTY_ORDER.indexOf(cpu.preset);
+    if (diffIdx > progress.bestDifficulty) progress.bestDifficulty = diffIdx;
+  }
   checkUnlocks();
   saveCosmetics();
 }
@@ -820,15 +909,15 @@ function draw() {
     ctx.fill();
   }
 
-  // Paddles (player uses the selected skin, CPU stays classic)
+  // Paddles: human paddles use the selected skin (+ glow), CPUs stay classic
   const pSkin = selectedPaddleSkin();
-  ctx.shadowColor = pSkin.glow;
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = pSkin.color;
-  ctx.fillRect(player.x, player.y, PADDLE_W, PADDLE_H);
-  ctx.shadowColor = PADDLE_SKINS.classic.glow;
-  ctx.fillStyle = PADDLE_SKINS.classic.color;
-  ctx.fillRect(cpu.x, cpu.y, PADDLE_W, PADDLE_H);
+  for (const p of slots) {
+    const skin = p.kind === "human" ? pSkin : PADDLE_SKINS.classic;
+    ctx.shadowColor = skin.glow;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = skin.color;
+    ctx.fillRect(p.x, p.y, PADDLE_W, PADDLE_H);
+  }
   ctx.shadowBlur = 0;
 
   // Ball (skip while waiting for serve countdown)
@@ -867,13 +956,11 @@ function frame(now) {
   }
 
   if (state.mode === STATE.SERVE) {
-    updatePlayer(dt);
-    updateCpu(dt);
+    updateSlots(dt);
     state.serveTimer -= dt;
     if (state.serveTimer <= 0) launchBall();
   } else if (state.mode === STATE.PLAYING) {
-    updatePlayer(dt);
-    updateCpu(dt);
+    updateSlots(dt);
     updateBall(dt);
 
     state.trail.push({ x: ball.x, y: ball.y });
@@ -886,9 +973,9 @@ function frame(now) {
 
 // ---------- Difficulty & theme controls ----------
 // Blur after a change so arrow keys go to the paddles, not back to the
-// dropdown (a focused <select> would otherwise change the difficulty on ↑/↓).
+// dropdown (a focused <select> would otherwise change the mode on ↑/↓).
 difficultySelect.addEventListener("change", () => {
-  applyDifficulty(difficultySelect.value);
+  applyMode(difficultySelect.value);
   difficultySelect.blur();
 });
 themeSelect.addEventListener("change", () => {
@@ -896,7 +983,7 @@ themeSelect.addEventListener("change", () => {
   themeSelect.blur();
 });
 
-applyDifficulty("medium");
+applyMode("medium");
 applyTheme("gold");
 
 loadCosmetics();
@@ -904,3 +991,20 @@ buildCosmeticsUI();
 
 resetGame();
 requestAnimationFrame(frame);
+
+// ---------- Dev / test hook ----------
+// Live handles for the deterministic harness (pong-test.js). `state`, `ball`
+// and `slots()` are the live game objects; registerMode/setMode let the
+// harness define and drive modes of any size (3/4 paddles, task 52).
+window.__pong = {
+  state: state,
+  ball: ball,
+  progress: progress,
+  slots: () => slots,
+  modes: MODES,
+  schemes: SCHEMES,
+  registerMode: (name, def) => { MODES[name] = def; },
+  setMode: applyMode,
+  start: startGame,
+  reset: resetGame,
+};
