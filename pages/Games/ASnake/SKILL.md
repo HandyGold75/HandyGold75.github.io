@@ -55,7 +55,7 @@ square (2:1 aspect ratio kept from the terminal: `cols = 2 × rows` feel).
 | Spawn Delay | 5 | seconds between pea spawns (×TPS ticks) |
 | Spawn Limit | 3 (Go menu; 4 in NewGame) | max peas on the field at once |
 | Spawn Count | 1 (Go menu; 2 in NewGame) | peas present at start |
-| TPS | 40 | base internal logic ticks per second (raised from Go's 30; the effective rate follows the speed slider — task 71) |
+| TPS | 30 | base internal logic ticks per second (the Go default; the effective rate follows the speed slider — task 71) |
 | FPS | 60 | render rate (or lock render to TPS) |
 | Field | 80 | field width in cells (20–1000, snapped to multiples of 4); the height is always width / 2 — the 2:1 aspect is fixed |
 
@@ -124,17 +124,17 @@ on each change; clients render state, send `dir\n`.
   `localStorage["hg75_asnake_save"]`. `playMs` is the played-time counter
   (the Time stat and the game-over line both read it; it never advances
   while paused — task 68). Inspect via the `window.__asnake` dev hook.
-- **Loop:** base TPS 40 via `requestAnimationFrame` + accumulator, clamped
+- **Loop:** base TPS 30 via `requestAnimationFrame` + accumulator, clamped
   to 8 ticks on tab switches; logic steps are exactly 1 tick — no dt-scaled
   physics, the game is grid-based. **Effective TPS (task 71):**
-  `effectiveTps() = max(40, speed)` — movement is capped at one cell per
+  `effectiveTps() = max(30, speed)` — movement is capped at one cell per
   tick, so the logic rate *follows the speed slider* whenever it would
   otherwise cap the snake. Every second-based cadence converts with the
   effective rate (pea cycle `spawnDelay × effectiveTps`, `+1` =
   `round(1 s × effectiveTps)`) so their wall-clock timing never shifts. The
   loop's tick interval and the measured-TPS stat (and its red-warn threshold,
-  task 72) all use the effective rate — a speed-45 game ticks at 45 and reads
-  ~45.
+  task 72) all use the effective rate — a speed-35 game ticks at 35 and reads
+  ~35.
 - **Rendering:** one canvas, full redraw each frame (grid is small, cheap).
 - **Game-over freeze:** on `phase === "over"` the loop keeps ticking (the
   `+1` still decays, Go parity) but movement and the pea cycle stop —
@@ -160,9 +160,9 @@ on each change; clients render state, send `dir\n`.
   WxH  FPS  TPS` as a thin bar above the canvas. Both FPS and TPS are
   **measured** (frames redrawn / ticks run in a rolling 250 ms window,
   task 65) — the TPS slot used to just print the constant 30 (it now
-  measures the *effective* rate, which can exceed 40). The TPS value turns
+  measures the *effective* rate, which can exceed 30). The TPS value turns
   red (`#ff5c5c`, `.tps-warn`) while the measured rate is below the effective
-  target − 1 — with a target of 40, red at 38 or lower, but not at 39
+  target − 1 — with a target of 30, red at 28 or lower, but not at 29
   (task 72). DOM writes follow the data: the recalculated values (and
   Peas/Size) refresh exactly
   when the 250 ms window recalculates; Time is the only stat written on its
@@ -177,8 +177,8 @@ on each change; clients render state, send `dir\n`.
 ## 5. Tunables
 
 All in `game.js` top (constants), mirroring the Go defaults (with the task-71
-web additions): base `TPS 40` (raised from Go's 30; the *effective* rate is
-`max(40, speed)`, see §4), `FPS 60`, `PLAYER_SPEED 5` (cells/sec),
+web additions): base `TPS 30` (the *effective* rate is `max(30, speed)`,
+see §4), `FPS 60`, `PLAYER_SPEED 5` (cells/sec),
 `SPAWN_DELAY 5`, `SPAWN_LIMIT 4`, `SPAWN_COUNT 2`
 (choose the Go *defaults* of NewGame, which are what a fresh singleplayer
 game actually runs; the menu defaults 3/1 are what the menu pre-fills),
@@ -250,7 +250,7 @@ service is ever approved, that is the only part of this plan that changes.
 - peer → host: `{"type":"dir","dir":"up"}` — input only.
 - host → peer: `{"type":"state","tick":n,"state":{...}}` — the full
   serializable `state` from §4, one broadcast per tick (effective rate —
-  ~40/s at the defaults, ~1–2 KB
+  ~30/s at the defaults, ~1–2 KB
   with small tails).
 - Everything else (restart, quit) is a host-originated state change, not
   a separate message type.

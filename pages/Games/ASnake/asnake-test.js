@@ -257,11 +257,11 @@ check("a save is consumed by the restore", localStorage.getItem("hg75_asnake_sav
 check("restore is a no-op with no save", api.restore() === false);
 
 // --- 11b: the TPS readout is measured, not the constant (task 65) ---
-api.start();                                     // base TPS is 40 (task 71); 34 ms harness frames
-pump(1000);                                     // ~40 ticks, ~29 frames
+api.start();                                     // base TPS is 30; 34 ms harness frames
+pump(1000);                                     // ~30 ticks, ~29 frames
 const tpsShown = parseInt(els["stat-tps"].textContent, 10);
 const fpsShown = parseInt(els["stat-fps"].textContent, 10);
-check("measured TPS readout ~40 (37-43)", tpsShown >= 37 && tpsShown <= 43);
+check("measured TPS readout ~30 (27-33)", tpsShown >= 27 && tpsShown <= 33);
 check("measured FPS readout ~29 (28-34, display = rAF here)", fpsShown >= 28 && fpsShown <= 34);
 api.pause();
 pump(1000);                                     // paused: no ticks, but frames keep rendering
@@ -283,9 +283,9 @@ pump(1000);                                     // ~1 s more active play
 let t3 = api.state().playMs;
 check("timer runs again after resume", t3 >= t2 + 900 && t3 <= t2 + 1100);
 
-// --- 13: linear movement cadence + effective TPS (task 71, base TPS 40) ---
-// pump(ms, 20) with 20 ms frames: 1030 ms = 51 frames -> 40 ticks at 40 tps
-// (1020 ms / 25 ms; the frame-boundary remainder can never reach the next tick)
+// --- 13: linear movement cadence + effective TPS (task 71, base TPS 30) ---
+// pump(ms, 20) with 20 ms frames: 1030 ms = 51 frames -> exactly 30 ticks at
+// 30 tps (1020 ms / 33.33 ms; the remainder never reaches the 31st tick)
 function setSpeed(v) {
   const sEl = els["set-speed"];
   sEl.value = String(v);
@@ -310,22 +310,16 @@ pump(1030, 20);
 st = api.state();
 check("speed 7 -> exactly 7 moves in 1 s (x 47)", st.players["0"].crd[0] === 47);
 
-setSpeed(35);   // below the base: plain linearity at 35 cells/s
+setSpeed(35);   // above the base TPS: the effective TPS follows the slider
 api.start();
-pump(1030, 20);  // 40 ticks at 40 tps -> exactly 35 moves
 st = api.state();
-check("speed 35 -> exactly 35 moves in 1 s (x 75)", st.players["0"].crd[0] === 75);
-
-setSpeed(45);   // above the base TPS: the effective TPS follows the slider
-api.start();
+st.players["0"].crd = [5, 20];  // start near the left wall: 50 moves fit without wrapping
 pump(400, 20);   // let the rolling stat windows settle at the new rate
+pump(1040, 20);  // 1440 ms at 35 tps -> exactly 50 ticks -> 50 moves
 st = api.state();
-st.players["0"].crd = [5, 20];  // reposition (the settle pump moved it): 45 moves fit
-pump(1000, 20);  // 1000 ms at 45 tps -> exactly 45 ticks -> 45 moves
-st = api.state();
-check("speed 45 -> exactly 45 moves in 1 s (x 50)", st.players["0"].crd[0] === 50);
+check("speed 35 -> exactly 50 moves in 1.44 s (x 55)", st.players["0"].crd[0] === 55);
 const tpsNow = parseInt(els["stat-tps"].textContent, 10);
-check("measured TPS follows the slider (~45, 42-48)", tpsNow >= 42 && tpsNow <= 48);
+check("measured TPS follows the slider (~35, 32-36)", tpsNow >= 32 && tpsNow <= 36);
 
 // moveAccum round-trips through the save slot
 api.pause();

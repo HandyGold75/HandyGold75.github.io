@@ -8,7 +8,7 @@
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
   var GRID_W = 80, GRID_H = 40;   // cells; 2:1 like the terminal (2 chars per cell)
-  var TPS = 40;                    // base logic rate (raised from Go's 30 for finer cadence); effectiveTps() may lift it (task 71)
+  var TPS = 30;                    // base logic rate (the Go default); effectiveTps() may lift it (task 71)
   var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
   var PLUS_ONE_SECONDS = 1;        // the "+1" indicator lifetime (Go: PlusOneDelay = 1 s); converted to ticks per effective TPS
   var DEFAULTS = {
@@ -390,7 +390,7 @@
   var STAT_WINDOW_MS = 250;
   var statWindow = 0, fpsFrames = 0, fpsShown = 0, tpsTicks = 0, tpsShown = 0, lastStats = 0;
   // the TPS readout turns red below the effective target - 1 (task 72):
-  // with a target of 40 the text is red at 38 or lower, but not at 39
+  // with a target of 30 the text is red at 28 or lower, but not at 29
   function tpsWarnBelow() { return effectiveTps() - 1; }
 
   function updateStats(now) {
