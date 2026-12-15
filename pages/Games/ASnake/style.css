@@ -8,7 +8,7 @@
   --bg: #111111;
   --surface: #222222;
   --border: #333333;
-  --text: #bff;
+  --text: #fbdf56;   /* stats bar & toolbar values (Pong reference: site yellow, not the mint light-blue) */
   --muted: #8888bb;
   --accent: #5555ff;
   --yellow: #fbdf56;

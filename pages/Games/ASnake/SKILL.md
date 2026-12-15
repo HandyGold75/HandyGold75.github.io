@@ -111,7 +111,7 @@ on each change; clients render state, send `dir\n`.
   crisp 2:1). Border cells = wall; playable area is the inner rectangle.
 - **Theme:** the site's default color scheme (root `SKILL.md` §4.7; Pong's
   gold is the reference) — `#111` bg, `#222` panels, `#55f` accent,
-  `#fbdf56` peas/heading, `#88b` muted, white snake, green `+1`.
+  `#fbdf56` peas/headings AND the stats-bar & toolbar value text (Pong's `--text`; no mint light-blue), `#88b` muted, white snake, green `+1`.
 - **State object** (serializable, network-ready): `state` = `{ phase,
   players: {id -> {crd, dir, curDir, tail, isGameOver}}, peas: [[x,y]...],
   plusOneTicks, tick, startTime, playMs, gameOverAt }`; settings persist to
