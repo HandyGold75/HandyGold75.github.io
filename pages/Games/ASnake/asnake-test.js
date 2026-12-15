@@ -219,5 +219,42 @@ check("peas spawn inside the smaller field", st.peas.every(p => p[0] > 0 && p[0]
 fieldEl.value = "80";
 fieldEl.listeners["change"].forEach(f => f.call(fieldEl));
 
+// --- 11: pause saves state; a new game clears it; restore rehydrates a pause (task 64) ---
+api.start();                                   // a fresh running game
+st = api.state();
+st.players["0"].crd = [10, 10];
+st.players["0"].dir = "down";
+st.players["0"].curDir = "down";
+st.players["0"].tail = [[10, 9], [10, 8]];
+st.peas = [[20, 20]];
+st.tick = 123;
+api.pause();                                   // playing -> paused (writes the save)
+st = api.state();
+check("pause sets phase 'paused'", st.phase === "paused");
+check("pause writes the save slot", !!localStorage.getItem("hg75_asnake_save"));
+api.start();                                   // a new game must clear that save
+check("a new game clears the save", localStorage.getItem("hg75_asnake_save") === null);
+check("a new game is running (not a restore)", api.state().phase === "playing");
+
+// restore path: set up a known state, save it, then rehydrate (mirrors a page reload)
+api.start();
+st = api.state();
+st.players["0"].crd = [15, 15];
+st.players["0"].dir = "down";
+st.players["0"].curDir = "down";
+st.players["0"].tail = [[15, 14]];
+st.peas = [[30, 10]];
+st.tick = 77;
+api.save();                                     // persist exactly this state
+check("restore returns true when a save exists", api.restore() === true);
+st = api.state();
+check("restored phase is paused", st.phase === "paused");
+check("restored head matches", st.players["0"].crd[0] === 15 && st.players["0"].crd[1] === 15);
+check("restored tail matches", st.players["0"].tail.length === 1 && st.players["0"].tail[0][0] === 15 && st.players["0"].tail[0][1] === 14);
+check("restored peas match", st.peas.length === 1 && st.peas[0][0] === 30 && st.peas[0][1] === 10);
+check("restored tick matches", st.tick === 77);
+check("a save is consumed by the restore", localStorage.getItem("hg75_asnake_save") === null);
+check("restore is a no-op with no save", api.restore() === false);
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

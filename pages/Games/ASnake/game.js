@@ -20,6 +20,7 @@
     field: 80          // field width in cells; the height is always width / 2 (2:1)
   };
   var STORE_KEY = "hg75_asnake_settings";
+  var SAVE_KEY = "hg75_asnake_save";
   var DIRS = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
   var DIR_ANTI = { up: "down", right: "left", down: "up", left: "right" };
   var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "spawnCount", "field"];
@@ -107,6 +108,7 @@
     var n = Math.max(1, settings.spawnCount); // 0 means "no start peas" (Go allows 0)
     for (var i = 0; i < n; i++) spawnPea();
     hideOverlay();
+    clearSave(); // a new game replaces any saved one (task 64)
   }
 
   // ---------- grid helpers (walls are wrap points, not cells; body = snake occupancy) ----------
@@ -247,12 +249,66 @@
   function togglePause() {
     if (state.phase === "playing") {
       state.phase = "paused";
+      saveState(); // a paused game is restored after a tab close / reload (task 64)
       showOverlay("paused");
     } else if (state.phase === "paused") {
       state.phase = "playing";
       acc = 0; // no catch-up burst after the pause
       hideOverlay();
     }
+  }
+
+  // ---------- automatic save (task 64): one slot, written on every pause and
+  // every ~15 s while playing; leaving the tab mirrors it; a new game or a game
+  // over clears it; restoring consumes it ----------
+  function saveState() {
+    if (state.phase !== "playing" && state.phase !== "paused") return;
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        tick: state.tick,
+        plusOneTicks: state.plusOneTicks,
+        peas: state.peas,
+        players: state.players,
+        elapsedMs: performance.now() - state.startTime
+      }));
+    } catch (e) { /* private mode - ignore */ }
+  }
+
+  function clearSave() {
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ }
+  }
+
+  // rehydrate a saved pause; returns true when there was something to restore
+  function restoreState() {
+    try {
+      var raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      var s = JSON.parse(raw);
+      if (!s || !s.players || !s.peas || typeof s.tick !== "number" ||
+          (s.players["0"] || {}).crd === undefined) { clearSave(); return false; }
+      clearSave(); // the restore consumes the save; the pause will re-save it
+      state = {
+        phase: "paused",
+        players: s.players,
+        peas: s.peas,
+        plusOneTicks: s.plusOneTicks || 0,
+        tick: s.tick,
+        startTime: performance.now() - Math.max(0, s.elapsedMs || 0),
+        gameOverAt: 0
+      };
+      // drop anything that fell off a shrunken field
+      state.peas = state.peas.filter(function (c) { return c[0] < GRID_W - 1 && c[1] < GRID_H - 1; });
+      for (var id in state.players) {
+        var p = state.players[id];
+        if (p.crd[0] > GRID_W - 2) p.crd[0] = Math.floor(GRID_W / 2);
+        if (p.crd[1] > GRID_H - 2) p.crd[1] = Math.floor(GRID_H / 2);
+        while (p.tail.length && (p.tail[0][0] >= GRID_W - 1 || p.tail[0][1] >= GRID_H - 1)) p.tail.shift();
+      }
+      acc = 0;
+      lastTime = performance.now();
+      showOverlay("paused");
+      return true;
+    } catch (e) { clearSave(); return false; }
   }
 
   // ---------- overlay ----------
@@ -378,9 +434,16 @@
   }
 
   // ---------- main loop: fixed-tick logic (TPS) + rAF rendering ----------
-  var lastTime = 0;
+  var lastTime = 0, lastAutosave = 0;
   function frame(now) {
     fpsFrames++;
+
+    // automatic save: every ~15 s while playing (task 64); the pagehide /
+    // visibilitychange handlers mirror it when the tab is hidden or closed
+    if (state.phase === "playing" && now - lastAutosave >= 15000) {
+      lastAutosave = now;
+      saveState();
+    }
 
     if (state.phase === "playing" || state.phase === "over") {
       var tickMs = 1000 / TPS;
@@ -454,7 +517,7 @@
     el["set-field"] = document.getElementById("set-field");
 
     wireForm();
-    resetGame(); // also shows the "ready" overlay (wires the Start button)
+    if (!restoreState()) resetGame(); // resume a saved pause, else a fresh game
 
     canvas.addEventListener("click", function () {
       if (state.phase === "playing") togglePause();
@@ -483,8 +546,11 @@
     });
 
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && state.phase === "playing") acc = 0; // no catch-up burst
+      if (document.hidden) saveState();               // leaving the tab (task 64)
+      else if (state.phase === "playing") acc = 0;    // no catch-up burst
     });
+    window.addEventListener("pagehide", function () { saveState(); });
+    window.addEventListener("beforeunload", function () { saveState(); });
 
     lastTime = performance.now();
     requestAnimationFrame(frame);
@@ -497,6 +563,9 @@
     state: function () { return state; },
     settings: function () { return settings; },
     start: startGame,
-    pause: togglePause
+    pause: togglePause,
+    save: saveState,
+    clearSave: clearSave,
+    restore: function () { return restoreState(); }
   };
 })();
