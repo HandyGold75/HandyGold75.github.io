@@ -257,12 +257,12 @@ check("a save is consumed by the restore", localStorage.getItem("hg75_asnake_sav
 check("restore is a no-op with no save", api.restore() === false);
 
 // --- 11b: the TPS readout is measured, not the constant (task 65) ---
-api.start();
-pump(1000);                                     // ~30 ticks, ~30 frames at 34 ms frames
+api.start();                                     // base TPS is 40 (task 71); 34 ms harness frames
+pump(1000);                                     // ~40 ticks, ~29 frames
 const tpsShown = parseInt(els["stat-tps"].textContent, 10);
 const fpsShown = parseInt(els["stat-fps"].textContent, 10);
-check("measured TPS readout ~30 (25-32)", tpsShown >= 25 && tpsShown <= 32);
-check("measured FPS readout ~30 (25-32, display = rAF here)", fpsShown >= 25 && fpsShown <= 32);
+check("measured TPS readout ~40 (37-43)", tpsShown >= 37 && tpsShown <= 43);
+check("measured FPS readout ~29 (28-34, display = rAF here)", fpsShown >= 28 && fpsShown <= 34);
 api.pause();
 pump(1000);                                     // paused: no ticks, but frames keep rendering
 const tpsPaused = parseInt(els["stat-tps"].textContent, 10);
@@ -282,6 +282,57 @@ api.pause();                                    // resume
 pump(1000);                                     // ~1 s more active play
 let t3 = api.state().playMs;
 check("timer runs again after resume", t3 >= t2 + 900 && t3 <= t2 + 1100);
+
+// --- 13: linear movement cadence + effective TPS (task 71, base TPS 40) ---
+// pump(ms, 20) with 20 ms frames: 1030 ms = 51 frames -> 40 ticks at 40 tps
+// (1020 ms / 25 ms; the frame-boundary remainder can never reach the next tick)
+function setSpeed(v) {
+  const sEl = els["set-speed"];
+  sEl.value = String(v);
+  sEl.listeners["change"].forEach(f => f.call(sEl));
+}
+
+setSpeed(5);
+api.start();
+pump(1030, 20);
+st = api.state();
+check("speed 5 -> exactly 5 moves in 1 s (x 45)", st.players["0"].crd[0] === 45);
+
+setSpeed(20);   // was 15/s before task 71 (round(30/20) -> 1 move per 2 ticks)
+api.start();
+pump(1030, 20);
+st = api.state();
+check("speed 20 -> exactly 20 moves in 1 s (x 60)", st.players["0"].crd[0] === 60);
+
+setSpeed(7);    // not a divisor of TPS: the fractional cadence stays exact
+api.start();
+pump(1030, 20);
+st = api.state();
+check("speed 7 -> exactly 7 moves in 1 s (x 47)", st.players["0"].crd[0] === 47);
+
+setSpeed(35);   // below the base: plain linearity at 35 cells/s
+api.start();
+pump(1030, 20);  // 40 ticks at 40 tps -> exactly 35 moves
+st = api.state();
+check("speed 35 -> exactly 35 moves in 1 s (x 75)", st.players["0"].crd[0] === 75);
+
+setSpeed(45);   // above the base TPS: the effective TPS follows the slider
+api.start();
+pump(400, 20);   // let the rolling stat windows settle at the new rate
+st = api.state();
+st.players["0"].crd = [5, 20];  // reposition (the settle pump moved it): 45 moves fit
+pump(1000, 20);  // 1000 ms at 45 tps -> exactly 45 ticks -> 45 moves
+st = api.state();
+check("speed 45 -> exactly 45 moves in 1 s (x 50)", st.players["0"].crd[0] === 50);
+const tpsNow = parseInt(els["stat-tps"].textContent, 10);
+check("measured TPS follows the slider (~45, 42-48)", tpsNow >= 42 && tpsNow <= 48);
+
+// moveAccum round-trips through the save slot
+api.pause();
+const saved = JSON.parse(localStorage.getItem("hg75_asnake_save"));
+check("moveAccum is serialized in the save slot", typeof saved.players["0"].moveAccum === "number");
+api.restore();
+check("restored player has a numeric moveAccum", typeof api.state().players["0"].moveAccum === "number");
 
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

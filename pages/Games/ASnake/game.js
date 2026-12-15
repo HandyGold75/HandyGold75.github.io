@@ -8,11 +8,11 @@
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
   var GRID_W = 80, GRID_H = 40;   // cells; 2:1 like the terminal (2 chars per cell)
-  var TPS = 30;                    // fixed logic rate (the Go default)
+  var TPS = 40;                    // base logic rate (raised from Go's 30 for finer cadence); effectiveTps() may lift it (task 71)
   var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
-  var PLUS_ONE_TICKS = 30;         // the "+1" indicator stays up for ~1 s
+  var PLUS_ONE_SECONDS = 1;        // the "+1" indicator lifetime (Go: PlusOneDelay = 1 s); converted to ticks per effective TPS
   var DEFAULTS = {
-    speed: 5,          // snake steps per TPS window (Go: updateFramePlayer = TPS / speed)
+    speed: 5,          // snake steps per second (cells/s; task 71)
     spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks); float, 0.1-60
     spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
     spawnCount: 2,     // peas present at start (Go: PeaStartCount)
@@ -66,6 +66,20 @@
 
   var settings = loadSettings();
 
+  // ---------- effective TPS (task 71) ----------
+  // Movement is capped at one cell per tick (the cadence below uses `if`,
+  // never two moves in one tick), so a slider value above the base TPS could
+  // never be reached. Instead the logic rate follows the slider: effective
+  // TPS = max(base TPS, speed). Every other cadence that is expressed in
+  // seconds (pea cycle, +1 indicator) converts with the effective TPS, so
+  // their wall-clock timing never shifts when the rate follows the speed.
+  function effectiveTps() {
+    return Math.max(TPS, Math.max(1, Math.round(settings.speed)));
+  }
+  function plusOneTicks() {
+    return Math.max(1, Math.round(PLUS_ONE_SECONDS * effectiveTps()));
+  }
+
   // the grid follows the field setting; applies the saved size on boot (task 63)
   function syncFieldSize() {
     var w = settings.field;
@@ -84,7 +98,7 @@
   var localId = "0";
 
   function newPlayer(x, y) {
-    return { crd: [x, y], dir: "right", curDir: "right", tail: [], isGameOver: false };
+    return { crd: [x, y], dir: "right", curDir: "right", tail: [], isGameOver: false, moveAccum: 0 };
   }
 
   function freshState() {
@@ -197,7 +211,7 @@
 
     if (ate) {
       p.tail.push(old);                    // grow by exactly one cell
-      state.plusOneTicks = PLUS_ONE_TICKS;
+      state.plusOneTicks = plusOneTicks();
     } else if (p.tail.length > 0) {
       p.tail.push(old);                    // slide the tail
       p.tail.shift();
@@ -213,15 +227,24 @@
 
     if (state.phase === "over") return;
 
-    // player movement cadence: every max(1, TPS / speed) ticks (Go: updateFramePlayer)
-    var framePlayer = Math.max(1, Math.round(TPS / Math.max(1, settings.speed)));
-    if (state.tick % framePlayer === 0) {
-      for (var id in state.players) updatePlayer(id);
+    // player movement cadence (task 71): a fractional ticks-per-cell rate,
+    // exactly speed cells/s in the average - no more round(TPS/speed) snapping.
+    // Each tick deposits one "tick of movement"; a move is made (at most one
+    // per tick, by design) whenever the deposit covers a cell. The remainder
+    // keeps the average exact and the error under one tick.
+    var moveEvery = effectiveTps() / Math.max(1, settings.speed);
+    for (var id in state.players) {
+      var pl = state.players[id];
+      pl.moveAccum = (pl.moveAccum || 0) + 1;
+      if (pl.moveAccum >= moveEvery) {
+        pl.moveAccum -= moveEvery;
+        updatePlayer(id);
+      }
     }
 
-    // pea cycle: every max(1, spawnDelay * TPS) ticks (Go: updateFramePea)
+    // pea cycle: every max(1, spawnDelay * effectiveTps) ticks (Go: updateFramePea)
     if (settings.spawnDelay > 0) {
-      var framePea = Math.max(1, settings.spawnDelay * TPS);
+      var framePea = Math.max(1, settings.spawnDelay * effectiveTps());
       if (state.tick % framePea === 0) {
         // prune peas that are no longer on the grid (eaten)
         for (var k = state.peas.length - 1; k >= 0; k--) {
@@ -366,9 +389,9 @@
   // rolling ~250 ms window (task 65) - not the target constants.
   var STAT_WINDOW_MS = 250;
   var statWindow = 0, fpsFrames = 0, fpsShown = 0, tpsTicks = 0, tpsShown = 0, lastStats = 0;
-  // the TPS readout turns red below target TPS - 1 (task 72): with a target of
-  // 30 the text is red at 28 or lower, but not at 29
-  var TPS_WARN_BELOW = TPS - 1;
+  // the TPS readout turns red below the effective target - 1 (task 72):
+  // with a target of 40 the text is red at 38 or lower, but not at 39
+  function tpsWarnBelow() { return effectiveTps() - 1; }
 
   function updateStats(now) {
     var recalced = false;
@@ -393,7 +416,7 @@
       el.statSize.textContent = GRID_W + "x" + GRID_H;
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
-      el.statTps.classList[tpsShown < TPS_WARN_BELOW ? "add" : "remove"]("tps-warn"); // red when lagging (task 72)
+      el.statTps.classList[tpsShown < tpsWarnBelow() ? "add" : "remove"]("tps-warn"); // red when lagging (task 72)
     }
     if (now - lastStats < 100) return; // the time text is the only per-frame stat left
     lastStats = now;
@@ -468,7 +491,7 @@
 
     var ticksThisFrame = 0;
     if (state.phase === "playing" || state.phase === "over") {
-      var tickMs = 1000 / TPS;
+      var tickMs = 1000 / effectiveTps();
       var dt = now - lastTime;
       if (acc + dt > tickMs * 8) dt = tickMs * 8; // clamp tab-switch spikes
       acc += dt;
