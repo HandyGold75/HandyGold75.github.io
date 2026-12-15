@@ -203,5 +203,21 @@ pump(1500);
 st = api.state();
 check("+1 fully cleared by the time the loop would stop", st.plusOneTicks === 0);
 
+// --- 10: adjustable field size (task 63) ---
+const fieldEl = els["set-field"];
+fieldEl.value = "40";
+fieldEl.listeners["change"].forEach(f => f.call(fieldEl));
+check("field snaps to a multiple of 4", parseInt(fieldEl.value, 10) === 40);
+check("settings.field updated", api.settings().field === 40);
+check("canvas resized to 40x20 (480x240)", els["game"].width === 480 && els["game"].height === 240);
+api.start();
+st = api.state();
+check("head starts at the new center (20,10)", st.players["0"].crd[0] === 20 && st.players["0"].crd[1] === 10);
+check("peas spawn inside the smaller field", st.peas.every(p => p[0] > 0 && p[0] < 39 && p[1] > 0 && p[1] < 19));
+
+// restore the default field for any later run in the same session
+fieldEl.value = "80";
+fieldEl.listeners["change"].forEach(f => f.call(fieldEl));
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

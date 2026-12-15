@@ -8,6 +8,7 @@
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
   var GRID_W = 80, GRID_H = 40;   // cells; 2:1 like the terminal (2 chars per cell)
+  var FIELD_MIN = 20, FIELD_MAX = 300;  // allowed field width (cells); height = width / 2
   var TPS = 30;                    // fixed logic rate (the Go default)
   var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
   var PLUS_ONE_TICKS = 30;         // the "+1" indicator stays up for ~1 s
@@ -15,12 +16,13 @@
     speed: 5,          // snake steps per TPS window (Go: updateFramePlayer = TPS / speed)
     spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks)
     spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
-    spawnCount: 2      // peas present at start (Go: PeaStartCount)
+    spawnCount: 2,     // peas present at start (Go: PeaStartCount)
+    field: 80          // field width in cells; the height is always width / 2 (2:1)
   };
   var STORE_KEY = "hg75_asnake_settings";
   var DIRS = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
   var DIR_ANTI = { up: "down", right: "left", down: "up", left: "right" };
-  var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "spawnCount"];
+  var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "spawnCount", "field"];
 
   // ---------- settings (persisted; speed/spawnDelay apply live, the rest at start) ----------
   function loadSettings() {
@@ -28,7 +30,8 @@
       speed: DEFAULTS.speed,
       spawnDelay: DEFAULTS.spawnDelay,
       spawnLimit: DEFAULTS.spawnLimit,
-      spawnCount: DEFAULTS.spawnCount
+      spawnCount: DEFAULTS.spawnCount,
+      field: DEFAULTS.field
     };
     try {
       var raw = localStorage.getItem(STORE_KEY);
@@ -36,7 +39,15 @@
         var p = JSON.parse(raw);
         OPTION_KEYS.forEach(function (k) {
           var v = parseInt(p[k], 10);
-          if (isFinite(v) && v >= 0 && v <= 99999) s[k] = v;
+          if (!isFinite(v)) return;
+          if (k === "field") {
+            v = Math.round(v / 4) * 4;   // keep the 2:1 height an integer (width / 2)
+            if (v < FIELD_MIN) v = FIELD_MIN;
+            else if (v > FIELD_MAX) v = FIELD_MAX;
+            s[k] = v;
+          } else if (v >= 0 && v <= 99999) {
+            s[k] = v;
+          }
         });
       }
     } catch (e) { /* private mode - defaults */ }
@@ -48,6 +59,17 @@
   }
 
   var settings = loadSettings();
+
+  // the grid follows the field setting; applies the saved size on boot (task 63)
+  function syncFieldSize() {
+    var w = settings.field;
+    if (w % 2) w--;              // even width -> integer 2:1 height
+    if (w < FIELD_MIN) w = FIELD_MIN;
+    if (w > FIELD_MAX) w = FIELD_MAX;
+    GRID_W = w;
+    GRID_H = w / 2;
+  }
+  syncFieldSize();
 
   // ---------- game state (serializable; the multiplayer-ready core) ----------
   var state;      // { phase, players, peas, plusOneTicks, tick, startTime, gameOverAt }
@@ -382,6 +404,20 @@
       el["set-" + k].value = settings[k];
       el["set-" + k].addEventListener("change", function () {
         var v = parseInt(this.value, 10);
+        if (k === "field") {
+          if (!isFinite(v)) v = DEFAULTS.field;
+          v = Math.round(v / 4) * 4;   // steps of 4 keep the 2:1 height tidy
+          if (v < FIELD_MIN) v = FIELD_MIN;
+          if (v > FIELD_MAX) v = FIELD_MAX;
+          this.value = v;
+          settings.field = v;
+          // the field takes effect at the next start; the canvas follows
+          // immediately while on the ready screen (task 63)
+          syncFieldSize();
+          if (canvas) { canvas.width = GRID_W * CELL; canvas.height = GRID_H * CELL; }
+          saveSettings();
+          return;
+        }
         if (!isFinite(v) || v < 0) v = 0;
         if (v > 99999) v = 99999;
         settings[k] = v;
@@ -415,6 +451,7 @@
     el["set-spawnDelay"] = document.getElementById("set-spawn-delay");
     el["set-spawnLimit"] = document.getElementById("set-spawn-limit");
     el["set-spawnCount"] = document.getElementById("set-spawn-count");
+    el["set-field"] = document.getElementById("set-field");
 
     wireForm();
     resetGame(); // also shows the "ready" overlay (wires the Start button)
