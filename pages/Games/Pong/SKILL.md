@@ -52,7 +52,7 @@ multiplayer/dev work).
 
 ## Version control (git)
 
-The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`, identity `HandyGold75 <IZO@hg75.nl>`) — follow the site's git rules (see the root `SKILL.md` §4.5): commit after every task, one task = one commit, short imperative messages, local commits only (never push unless asked).
+The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`; commit as `HandyGold75 <IZO@hg75.nl>` for the human or `HandyGold75-AI <AI@hg75.nl>` for the AI) — follow the site's git rules (see the root `SKILL.md` §4.5): commit after every task, one task = one commit, short imperative messages, local commits only (never push unless asked).
 
 ## 1. Gameplay
 

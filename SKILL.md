@@ -8,7 +8,7 @@ If this file and the code disagree, the code wins — then fix this file.
 - **Plain static HTML/CSS/JS only.** No frameworks, no build step, no package.json, no WASM, no server, no proxy. Everything here must deploy by `git push` to GitHub Pages.
 - Priorities: **simplicity and maintainability**. The rewrite exists specifically to replace a Go→WASM SPA; do not re-import its architecture, hand-rolled DOM framework, or structure.
 - Site must stay self-contained: relative paths only, no CDN dependencies, no external scripts.
-- Local working copy: `~/HandyGold75.github.io` — a fork of the original, with `origin` = `HandyGold75-OC/HandyGold75.github.io` (where pushes go) and `upstream` = `HandyGold75/HandyGold75.github.io` (reference only). Old sandbox copies (e.g. `/tmp`, `~/handygold75`, the old `~/Website`) are stale — ignore them.
+- Local working copy: `~/HandyGold75.github.io` — a fork of the original, with `origin` = `HandyGold75-AI/HandyGold75.github.io` (where pushes go) and `upstream` = `HandyGold75/HandyGold75.github.io` (reference only). Old sandbox copies (e.g. `/tmp`, `~/handygold75`, the old `~/Website`) are stale — ignore them.
 - Original repo (`upstream`; assets/strings for reference only): https://github.com/HandyGold75/HandyGold75.github.io — do **not** copy structure from it.
 - **Task claiming: mark a task `in_progress` before starting work on it.** This is the lock that prevents multiple agents from working on the same task at once — never start an unmarked task, and never touch a task someone else has marked `in_progress` (check it first; if it's stale/abandoned, confirm before taking it over).
 - **Commit after every task.** When a task is done, make exactly one git commit for it (see §4.5). **Never bundle multiple tasks in the same commit** — one task = one commit, so each task can be reverted in isolation. A dirty working tree is how changes are lost; never finish a task without committing (except when the task itself produces no file changes).
@@ -177,7 +177,7 @@ The project is a git repository (branch `main`) with identity `HandyGold75 <IZO@
 - Nuke an uncommitted mistake only: `git restore .` (reverts **all** uncommitted changes — confirm with `git status` first; does not touch history).
 - Do **not** use `git reset --hard` on a task's changes — it silently destroys history. `revert` is the default answer.
 
-**Deploy:** both remotes are configured: `origin` = the fork `HandyGold75-OC/HandyGold75.github.io` (push here), `upstream` = the original (reference only — pull from it explicitly, never push to it). `git push` → GitHub Pages picks it up. `CNAME` = `www.handygold75.com` (already correct — don't edit).
+**Deploy:** both remotes are configured: `origin` = the fork `HandyGold75-AI/HandyGold75.github.io` (push here), `upstream` = the original (reference only — pull from it explicitly, never push to it). `git push` → GitHub Pages picks it up. `CNAME` = `www.handygold75.com` (already correct — don't edit).
 
 - **Local preview:** `cd ~/HandyGold75.github.io && python3 -m http.server 8931` (a server may already be running on 8931 — reuse it; check `curl -sI http://localhost:8931` first, kill with the process's PID if stale).
 - Verify in a real browser after changes (pages were browser-verified at build time; keep that bar).
@@ -232,5 +232,5 @@ The game's own elements take their default colors from the same scheme too: fiel
 
 - The original site had URL bugs (e.g. `https:discordapp.com` missing slash); this rewrite uses corrected URLs — don't "restore" them.
 - The original was a Go/WASM SPA + self-hosted Go backend (Sonos, Tapo plugs, admin). **All of that is intentionally gone**: no Tapo, no admin, no user management, no Sonos-native API. Sonos state will surface only via the Spotify API (the Sonos box appears as the active Spotify device).
-- Owner's identity for any external references: handle **HandyGold75** everywhere; **current contact email: IZO@hg75.nl** (changed 2026). `contact.html` already uses it — do not use the old `IZO@HandyGold75.com` anywhere.
+- Identity convention: the human is **`HandyGold75 <IZO@hg75.nl>`**; the AI (agent) commits as **`HandyGold75-AI <AI@hg75.nl>`** (no spaces in the username) — never the old identities (`OC@HandyGold75.com`, `HandyGold75-OC`, `anmazo@gmail.com`, `IZO@HandyGold75.com`). Owner's contact for any external references: handle **HandyGold75** everywhere; **current contact email: IZO@hg75.nl** (changed 2026). `contact.html` already uses it.
 - Do not add a build tool, task runner, or `node_modules`. "I need npm for X" is a stop signal: find the no-dependency equivalent.
