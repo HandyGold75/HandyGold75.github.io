@@ -1,4 +1,10 @@
-# Pong — SKILLS.md
+# APong — SKILLS.md
+
+APong = "Another game of Pong" (same naming convention as ASnake = Another game
+of Snake, task 69). The project was renamed from `Pong` to `APong` (folder,
+entry and all docs); the user's pre-rename cosmetics/progress saved under
+`localStorage["pong.cosmetics.v1"]` is migrated one-time to
+`localStorage["apong.cosmetics.v1"]` on load (old key cleared).
 
 Inventory of what this project does and where each skill lives (all in `game.js`
 unless noted). Plain HTML/CSS/JS — no frameworks, no build step, no dependencies.
@@ -16,7 +22,7 @@ two-slot modes and the four-wall rectangle ship today):
 - **`MODES`** — a mode is a list of **slots**: `{ schemes: [ids], wall: 0|1 }`.
   The wall fixes the paddle's x (0 = left, 1 = right); the schemes decide its
   control. The slot count is NOT fixed — a 3/4-paddle mode is a new entry in
-  this table (see `pong-test.js`, which registers and plays 3- and 4-slot
+  this table (see `apong-test.js`, which registers and plays 3- and 4-slot
   modes). The current frontend assumes exactly two slots (one per wall).
 - **`slots`** — the live paddle objects, one per slot of the current mode
   (built by `buildSlots()` on every mode change; paddles are reused per
@@ -42,7 +48,7 @@ two-slot modes and the four-wall rectangle ship today):
 Scoring is **per wall**: the ball passing an edge scores the opposite wall
 (`state.scores[wall]`); paddles sharing a wall score together. The scoreboard
 shows the two walls (the exactly-2 assumption). `wall 0` = the "You/Player 1"
-side, `wall 1` = the "CPU/Player 2" side. `window.__pong` exposes the live
+side, `wall 1` = the "CPU/Player 2" side. `window.__apong` exposes the live
 state/slots/walls + `registerMode`/`setMode` + `setWalls` for the test harness (and for future
 multiplayer/dev work).
 
@@ -123,7 +129,7 @@ trail keep their fixed site-scheme blue (`#55f`).
 
 ## 6. Cosmetics (unlockable paddles & fields)
 
-Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty index ever beaten, `playFrames` = in-point frames) and persisted with the unlocks in `localStorage["pong.cosmetics.v1"]` as `{cosmetics, progress, v}`.
+Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty index ever beaten, `playFrames` = in-point frames) and persisted with the unlocks in `localStorage["apong.cosmetics.v1"]` as `{cosmetics, progress, v}` (the pre-rename key `pong.cosmetics.v1` is adopted and cleared one-time, task 69).
 
 - **Earning** — items unlock at thresholds on `wins`, `beat <difficulty>`, or time played (`playFrames / 60` minutes); checked on every win (`recordWin`) and every 600 ms while a point is in play (`frame` → `checkUnlocks`).
 - **Catalog** — `COSMETICS.paddle` / `COSMETICS.field`, each entry `{id, kind, name, desc, unlock:{key, value}}`; colors live in `PADDLE_SKINS` / `FIELD_SKINS`. Classically unlocked; the rest unlock as you play.
@@ -157,8 +163,8 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 ## 10. Run / verify
 
-- Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/Pong/Pong.html`.
+- Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/APong/APong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node pong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__pong` dev hook: mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof). Keep it passing when changing game logic.
+- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: the localStorage key migration, mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

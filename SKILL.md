@@ -40,11 +40,11 @@ If this file and the code disagree, the code wins — then fix this file.
     ├── Contact/        # contact.html (static staggered rows)
     ├── Spotify/        # spotify.html (static; the §4.4 widget goes here when built)
     └── Games/          # games.html + games.js (hub, data-driven) + games.css
-        ├── Pong/       # each game = one subfolder: <Name>.html (+ .css, .js)
+        ├── APong/      # each game = one subfolder: <Name>.html (+ .css, .js)
         └── …           #   plus a nested SKILL.md (game-dev skill, see §4.6)
 ```
 
-The site itself (excluding the games) is ~1,200 lines; the Pong game adds ~1,250 more. Every page follows the same skeleton (copy from any existing page; paths shown for a page in `pages/<Name>/` — root pages use the same names without the `../../` prefix):
+The site itself (excluding the games) is ~1,200 lines; the APong game adds ~1,250 more. Every page follows the same skeleton (copy from any existing page; paths shown for a page in `pages/<Name>/` — root pages use the same names without the `../../` prefix):
 
 ```html
 <body>
@@ -189,8 +189,8 @@ Games are developed **elsewhere** (their own project), then imported into the si
 ```
 pages/Games/
 ├── games.html / games.js / games.css   # the hub page itself
-├── Pong/
-│   ├── Pong.html     # the game entry — capitalised, matches the folder name
+├── APong/
+│   ├── APong.html    # the game entry — capitalised, matches the folder name
 │   ├── style.css     # (or any css/js the game uses — game files keep their own names)
 │   ├── game.js
 │   └── SKILL.md      # nested skill: how to work on *this game*
@@ -199,17 +199,17 @@ pages/Games/
 Import checklist:
 
 1. Copy the game files into `pages/Games/<Name>/` (the folder is the unit of import — move the game in whole, never split its files across the site).
-2. The game's entry file is `<Name>.html` inside its own folder (e.g. `Pong.html`, not `pong.html` — the site's convention is lowercase filenames; games are the exception because the folder and entry share the game's name).
+2. The game's entry file is `<Name>.html` inside its own folder (e.g. `APong.html`, not `apong.html` — the site's convention is lowercase filenames; games are the exception because the folder and entry share the game's name).
 3. **Fix the path prefixes inside the game files:** from `pages/Games/<Name>/` use `../../../` = site root, `../../../docs/` = shared css/js/assets, `../` = the Games hub, `../<OtherGame>/` = a sibling game. Game-specific css/js stay in the game's own folder.
 4. **Add a nav sidebar to the game page** (every page has one — copy the block from the hub `games.html`; the Games entry uses `data-page="games.html"`).
 5. **List it on the hub:** add a line to the `GAMES` array at the top of `pages/Games/games.js`:
 
    ```js
-   { name: "Pong", folder: "Pong", entry: "Pong.html", text: "The classic paddle duel.", cat: "Arcade" }
+   { name: "APong", folder: "APong", entry: "APong.html", text: "Another game of Pong.", cat: "Arcade" }
    ```
 
    - `cat` is free text; a new category appears automatically in first-use order (same as the links page). No other hub changes needed.
-   - Pong is integrated following exactly this shape (imported from its standalone project; its files keep their original names, and its styles are scoped to `#game`/`.game-wrap` so the shared CSS stays untouched).
+   - APong ("Another game of Pong", like ASnake = "Another game of Snake") is integrated following exactly this shape (imported from its standalone project; its files keep their original names, and its styles are scoped to `#game`/`.game-wrap` so the shared CSS stays untouched).
 6. **Nested SKILL.md rule:** every game folder carries its own `SKILL.md` that documents how to develop *that game* (its own conventions, controls, state). **Before starting any work on a game page, read that game's `SKILL.md` first** — the root file only tells you how the *site* works, not how *that game* works. The nested file is **only** relevant when working on the game itself; site-wide work (the hub, nav, shared css, deploy) uses the root `SKILL.md` and does not need the nested one. If a game's nested SKILL.md and the root disagree, the root wins for anything outside the game folder.
 7. Games are self-contained static HTML/CSS/JS like everything else: relative paths only, no build step, no CDN.
 
@@ -226,7 +226,7 @@ New games — when importing or building them — are themed with the site's **d
 | muted text | `#88b` |
 | yellow — headings, glows, highlights | `#fbdf56` (darker `#dbbf36`) |
 
-The game's own elements take their default colors from the same scheme too: field/background, ball or marker, paddles or player, net or grid — all drawn from the colors above (Pong's classic paddle/field skins and ball/trail colors are the reference). If a game has a theme selector, its default theme must render this scheme — Pong's **gold** theme is the reference (its palette is lifted straight from the site) — and its default field/paddle/ball colors must match it. Do not introduce new palettes; web fonts and CDNs remain out (§2).
+The game's own elements take their default colors from the same scheme too: field/background, ball or marker, paddles or player, net or grid — all drawn from the colors above (APong's classic paddle/field skins and ball/trail colors are the reference). If a game has a theme selector, its default theme must render this scheme — APong's **gold** theme is the reference (its palette is lifted straight from the site) — and its default field/paddle/ball colors must match it. Do not introduce new palettes; web fonts and CDNs remain out (§2).
 
 ## 5. Gotchas / history
 

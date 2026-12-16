@@ -31,7 +31,7 @@ Everything in this repo deploys directly via GitHub Pages: edit a file, commit, 
     ├── Contact/        # contact.html (static staggered rows)
     ├── Spotify/        # spotify.html (placeholder — widget coming)
     └── Games/          # games.html + games.js (hub, data-driven) + games.css
-        └── Pong/       # each game = one subfolder: <Name>.html (+ .css, .js, own SKILL.md)
+        └── APong/      # each game = one subfolder: <Name>.html (+ .css, .js, own SKILL.md)
 ```
 
 ## Notes

@@ -424,7 +424,7 @@ function resetGame() {
   ball.spin = 0;
   state.trail = [];
   showOverlay(
-    "PONG",
+    "APONG",
     'Mouse or W / S / Arrow keys to move.<br>Space to start or pause.<br>Coop: pick "VS" mode — P1 uses W/S, P2 uses arrows or numpad.',
     "Start"
   );
@@ -746,9 +746,20 @@ const selectedFieldSkin = () => FIELD_SKINS[cosmetics.selected.field] || FIELD_S
 const bestDifficultyName = () =>
   progress.bestDifficulty >= 0 ? DIFFICULTY_NAMES[DIFFICULTY_ORDER[progress.bestDifficulty]] : "\u2014";
 
+const COSMETICS_KEY = "apong.cosmetics.v1";
+const LEGACY_KEY = "pong.cosmetics.v1"; // pre-rename key (Pong -> APong, task 69)
+
 function loadCosmetics() {
   try {
-    const raw = localStorage.getItem("pong.cosmetics.v1");
+    // One-time migration: progress saved under the old "pong.*" key moves
+    // to the new "apong.*" key (and the old key is cleared once read).
+    let raw = localStorage.getItem(COSMETICS_KEY);
+    let migrated = false;
+    if (raw === null && localStorage.getItem(LEGACY_KEY) !== null) {
+      raw = localStorage.getItem(LEGACY_KEY);
+      migrated = true;
+    }
+    if (migrated) localStorage.removeItem(LEGACY_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return;
@@ -777,7 +788,7 @@ function loadCosmetics() {
 function saveCosmetics() {
   try {
     localStorage.setItem(
-      "pong.cosmetics.v1",
+      COSMETICS_KEY,
       JSON.stringify({ cosmetics, progress, v: 1 })
     );
   } catch {
@@ -1058,10 +1069,10 @@ resetGame();
 requestAnimationFrame(frame);
 
 // ---------- Dev / test hook ----------
-// Live handles for the deterministic harness (pong-test.js). `state`, `ball`
+// Live handles for the deterministic harness (apong-test.js). `state`, `ball`
 // and `slots()` are the live game objects; registerMode/setMode let the
 // harness define and drive modes of any size (3/4 paddles, task 52).
-window.__pong = {
+window.__apong = {
   state: state,
   ball: ball,
   progress: progress,

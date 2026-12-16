@@ -1,14 +1,14 @@
 /* ---------- ASnake (pages/Games/ASnake/) ----------
    The game's styles are scoped to .asnake-wrap so they cannot leak into the
-   shared site styles (docs/style.css), and vice versa. Follows the Pong
+   shared site styles (docs/style.css), and vice versa. Follows the APong
    game's structure (toolbar / stats bar / canvas shell / overlay).
-   Palette = the site's default color scheme (root SKILL.md §4.7; Pong's
+   Palette = the site's default color scheme (root SKILL.md §4.7; APong's
    gold theme is the reference). */
 .asnake-wrap {
   --bg: #111111;
   --surface: #222222;
   --border: #333333;
-  --text: #fbdf56;   /* stats bar & toolbar values (Pong reference: site yellow, not the mint light-blue) */
+  --text: #fbdf56;   /* stats bar & toolbar values (APong reference: site yellow, not the mint light-blue) */
   --muted: #8888bb;
   --accent: #5555ff;
   --yellow: #fbdf56;

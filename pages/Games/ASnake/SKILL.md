@@ -114,9 +114,9 @@ on each change; clients render state, send `dir\n`.
   cells, 20–1000, snapped to multiples of 4, height always width / 2 (the 2:1
   terminal aspect is fixed); default `80 × 40` at 12 px/cell (960×480 canvas,
   crisp 2:1). Border cells = wall; playable area is the inner rectangle.
-- **Theme:** the site's default color scheme (root `SKILL.md` §4.7; Pong's
+- **Theme:** the site's default color scheme (root `SKILL.md` §4.7; APong's
   gold is the reference) — `#111` bg, `#222` panels, `#55f` accent,
-  `#fbdf56` peas/headings AND the stats-bar & toolbar value text (Pong's `--text`; no mint light-blue), `#88b` muted, white snake, green `+1`.
+  `#fbdf56` peas/headings AND the stats-bar & toolbar value text (APong's `--text`; no mint light-blue), `#88b` muted, white snake, green `+1`.
 - **State object** (serializable, network-ready): `state` = `{ phase,
   players: {id -> {crd, dir, curDir, tail, isGameOver, moveAccum}}, peas: [[x,y]...],
   plusOneTicks, tick, startTime, playMs, gameOverAt }`; settings persist to
@@ -147,7 +147,7 @@ on each change; clients render state, send `dir\n`.
   were). A restore first validates and clamps the state to the current field
   size (out-of-bounds peas/tail cells are dropped, a head off a shrunken field
   is centered).
-- **Options UI:** toolbar (like Pong): Speed, Spawn Delay ("pea rate"),
+- **Options UI:** toolbar (like APong): Speed, Spawn Delay ("pea rate"),
   Spawn Limit ("pea cap"), Spawn Count ("start peas"), Field — speed & spawn
   delay apply live, limit from the next spawn, count at the next start,
   field at the next start (the canvas resizes immediately while on the ready
@@ -268,7 +268,7 @@ service is ever approved, that is the only part of this plan that changes.
 - `window.__asnake` is the seam: the P2P module wraps it (start/phase
   control + input handling), it does not rewrite the core.
 
-**UI additions (Pong-style, gold theme §4.7):**
+**UI additions (APong-style, gold theme §4.7):**
 - Toolbar: mode select (Single / Multi) + join-code field in Multi.
 - Overlays: show-code / paste-code screens, "waiting for players" (Go's
   `waiting`), connection-lost.

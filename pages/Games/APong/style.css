@@ -1,4 +1,4 @@
-/* ---------- Pong (pages/Games/Pong/) ----------
+/* ---------- APong (pages/Games/APong/) — Another game of Pong ----------
    The game's styles are scoped to #game (the canvas) so they cannot leak
    into the shared site styles (docs/style.css), and vice versa. The default
    theme ("gold") sets the variables on #game; a chosen theme sets them
