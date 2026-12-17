@@ -622,8 +622,27 @@ function updateHumanPaddle(p, dt) {
   p.y = Math.max(0, Math.min(H - PADDLE_H, p.y));
 }
 
-// CPU brain per paddle. Same logic as the classic single-CPU version, but
-// wall-aware: a wall-0 CPU tracks the ball while it moves left.
+// A CPU paddle's "home" (where it drifts when the ball is moving away): the
+// midpoint of its wall, expressed in the paddle's vertical coordinate. For the
+// current left/right rectangle the wall midpoint is the canvas center, so this
+// returns the classic H/2 - PADDLE_H/2. Generalizes to any wall (the wall's
+// midpoint projected to the paddle's edge).
+function paddleWallHome(p) {
+  const w = p.ref;
+  const hl = PADDLE_H / 2, ht = PADDLE_W / 2;
+  const mx = (w.ax + w.bx) / 2 - w.nx * ht;
+  const my = (w.ay + w.by) / 2 - w.ny * ht;
+  const s = (mx - w.ax) * w.dx + (my - w.ay) * w.dy; // along-wall scalar of the midpoint
+  // For a vertical wall (dy = ±1) the along-wall scalar equals y, so the home
+  // top-left is simply (s - hl); generally approximate by the wall's midpoint y.
+  return w.dy === 1 || w.dy === -1 ? s - hl : my;
+}
+
+// CPU brain per paddle. Wall-aware: the ball is "incoming" when it moves toward
+// this paddle's own wall (velocity has a component along the wall's outward
+// normal), and the paddle drifts home to its wall's midpoint when the ball moves
+// away. For the current left/right rectangle this reduces exactly to the classic
+// single-CPU version (incoming from ball.vx, home at the canvas center).
 function updateCpuPaddle(p, dt) {
   // Late reaction: right after the other side's hit the CPU simply stays put,
   // longer on easy. Then it starts tracking the ball.
@@ -633,8 +652,9 @@ function updateCpuPaddle(p, dt) {
     return;
   }
 
+  const w = p.ref;
   const preset = DIFFICULTIES[p.preset];
-  const incoming = p.wall === 1 ? ball.vx > 0 : ball.vx < 0;
+  const incoming = w ? ball.vx * w.nx + ball.vy * w.ny > 0 : (ball.vx > 0);
 
   // Presets with returnToCenter: false ("Easy"/"Medium"): no drift back to
   // center. While the ball is moving away the CPU stays put; it only starts
@@ -645,8 +665,8 @@ function updateCpuPaddle(p, dt) {
   }
 
   // Presets with returnToCenter: true ("Medium"/"Hard"): track the ball when
-  // it's coming, otherwise drift back to center.
-  let target = H / 2 - PADDLE_H / 2;
+  // it's coming, otherwise drift back to its wall's midpoint.
+  let target = paddleWallHome(p);
   if (incoming) {
     const aimY = ball.y + p.error * PADDLE_H;
     target = aimY - PADDLE_H / 2;
