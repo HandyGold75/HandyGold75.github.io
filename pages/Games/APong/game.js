@@ -170,24 +170,77 @@ function buildSlots() {
 
 // ---------- Wall registry ----------
 // The field boundary, expressed as a list of walls. The wall count is
-// dynamic. The current field is a rectangle (4 walls): the two side walls
-// (wall 0 = left, wall 1 = right) each carry an attached paddle (active),
-// while the two horizontal walls (wall 2 = top, wall 3 = bottom) carry
-// nothing (stationary — the ball bounces off their full face). The 3/4-paddle
-// modes (task 52) reconfigure this table into a triangle (3 walls) or square
-// (4 walls), each wall carrying its own paddle.
+// dynamic. Each wall is a geometric segment (ax,ay)-(bx,by) with an outward
+// unit normal (nx,ny) pointing away from the field interior, so the ball
+// bounces off any wall — straight or slanted — with the same physics
+// (the generic reflection below). The default field is a rectangle (4 walls):
+// the two side walls (wall 0 = left at x = PADDLE_MARGIN, wall 1 = right at
+// x = W - PADDLE_MARGIN) each carry an attached paddle (active), while the
+// two horizontal walls (wall 2 = top, wall 3 = bottom) span the full width
+// and carry nothing (stationary — the ball bounces off their full face).
+// The 3/4-paddle modes (task 52) replace this table with a triangle (3 walls)
+// or square (4 walls), each wall carrying its own paddle.
 // A wall with an attached paddle is active: the paddle moves by its scheme
 // and a ball that gets past the paddle can score. A wall with nothing
-// attached is stationary: the ball bounces off the wall's full face, as if
+// attached is stationary: the ball reflects off the wall's full face, as if
 // it were a stationary paddle. The wall count and the paddles attached to
 // each wall are independent — the mode decides the paddles (task 66), this
 // table decides the field shape.
+//
+// Default segment geometry per edge name, so a wall can be described
+// compactly as { wall, edge }. Slanted walls (task 52) pass explicit
+// { wall, ax, ay, bx, by } instead.
+const RECT_EDGES = {
+  left:   { ax: PADDLE_MARGIN,     ay: 0,   bx: PADDLE_MARGIN,     by: H },
+  right:  { ax: W - PADDLE_MARGIN, ay: 0,   bx: W - PADDLE_MARGIN, by: H },
+  top:    { ax: 0,                 ay: 0,   bx: W,                 by: 0 },
+  bottom: { ax: 0,                 ay: H,   bx: W,                 by: H },
+};
+
+// Build a wall object from a definition ({ wall, edge } for the default
+// rectangle edge, or { wall, ax, ay, bx, by } for any segment).
+function makeWall(def) {
+  let ax, ay, bx, by;
+  if (typeof def.ax === "number" && typeof def.bx === "number") {
+    ax = def.ax; ay = def.ay; bx = def.bx; by = def.by;
+  } else {
+    const g = RECT_EDGES[def.edge] || RECT_EDGES.top;
+    ax = g.ax; ay = g.ay; bx = g.bx; by = g.by;
+  }
+  return { wall: def.wall, edge: def.edge, ax, ay, bx, by, nx: 0, ny: -1, paddles: [] };
+}
+
 let walls = [
-  { wall: 0, edge: "left", paddles: [] },
-  { wall: 1, edge: "right", paddles: [] },
-  { wall: 2, edge: "top", paddles: [] },
-  { wall: 3, edge: "bottom", paddles: [] },
+  makeWall({ wall: 0, edge: "left" }),
+  makeWall({ wall: 1, edge: "right" }),
+  makeWall({ wall: 2, edge: "top" }),
+  makeWall({ wall: 3, edge: "bottom" }),
 ];
+
+// A reference point inside the field (the average of the wall midpoints),
+// used to orient each wall's normal outward.
+function fieldCentroid() {
+  let sx = 0, sy = 0;
+  for (const w of walls) { sx += (w.ax + w.bx) / 2; sy += (w.ay + w.by) / 2; }
+  const n = walls.length || 1;
+  return { x: sx / n, y: sy / n };
+}
+
+// Orient every wall's outward normal: the perpendicular to its segment, flipped
+// to point away from the field interior (the centroid). Recomputed whenever
+// the wall list changes.
+function layoutWalls() {
+  const c = fieldCentroid();
+  for (const w of walls) {
+    const dx = w.bx - w.ax, dy = w.by - w.ay;
+    const len = Math.hypot(dx, dy) || 1;
+    let nx = -dy / len, ny = dx / len;
+    const mx = (w.ax + w.bx) / 2, my = (w.ay + w.by) / 2;
+    if ((c.x - mx) * nx + (c.y - my) * ny > 0) { nx = -nx; ny = -ny; }
+    w.nx = nx; w.ny = ny;
+  }
+}
+layoutWalls();
 
 // (Re)attach the current mode's paddles to their walls. Paddles whose wall
 // id is not present in the field are ignored.
@@ -199,30 +252,24 @@ function attachPaddlesToWalls() {
   }
 }
 
-// A wall with nothing attached: the ball bounces off the wall's full face,
-// as if it were a stationary paddle that never moves.
+// A wall with nothing attached: the ball reflects off the wall's full face,
+// as if it were a stationary paddle that never moves. The reflection is
+// generic — it works for any segment orientation: v' = v - 2(v.n)n, with the
+// ball snapped back to a distance BALL_R from the wall plane. A small
+// tolerance on the segment projection covers the field's corners.
 function stationaryBounce(w) {
-  if (w.wall === 0) {
-    if (ball.vx < 0 && ball.x - BALL_R <= PADDLE_MARGIN) {
-      ball.x = PADDLE_MARGIN + BALL_R;
-      ball.vx = Math.abs(ball.vx);
-    }
-  } else if (w.wall === 1) {
-    if (ball.vx > 0 && ball.x + BALL_R >= W - PADDLE_MARGIN) {
-      ball.x = W - PADDLE_MARGIN - BALL_R;
-      ball.vx = -Math.abs(ball.vx);
-    }
-  } else if (w.wall === 2) {
-    if (ball.y - BALL_R < 0) {
-      ball.y = BALL_R;
-      ball.vy = Math.abs(ball.vy);
-    }
-  } else if (w.wall === 3) {
-    if (ball.y + BALL_R > H) {
-      ball.y = H - BALL_R;
-      ball.vy = -Math.abs(ball.vy);
-    }
-  }
+  const d = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny; // signed distance (negative = inside)
+  if (d < -BALL_R) return;                 // ball has not reached the wall
+  const vn = ball.vx * w.nx + ball.vy * w.ny; // velocity toward the wall
+  if (vn <= 0) return;                     // ball moving away
+  const sx = w.bx - w.ax, sy = w.by - w.ay;
+  const s2 = sx * sx + sy * sy || 1;
+  const t = ((ball.x - w.ax) * sx + (ball.y - w.ay) * sy) / s2;
+  if (t < -0.02 || t > 1.02) return;       // outside this wall's segment
+  ball.x -= (d + BALL_R) * w.nx;           // snap to the wall face
+  ball.y -= (d + BALL_R) * w.ny;
+  ball.vx -= 2 * vn * w.nx;                // reflect the velocity
+  ball.vy -= 2 * vn * w.ny;
 }
 
 // A single paddle's collision on its wall. (Top/bottom paddle orientations
@@ -959,21 +1006,38 @@ function draw() {
   ctx.fillStyle = field.bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Center net
+  // Field boundary: stroke the wall segments so the field shape is always
+  // visible (the rectangle's sides sit on the canvas edge, but 3/4-paddle
+  // fields have slanted walls that would otherwise be invisible).
   ctx.strokeStyle = field.net;
   ctx.lineWidth = 2;
-  ctx.setLineDash([10, 12]);
-  ctx.beginPath();
-  ctx.moveTo(W / 2, 0);
-  ctx.lineTo(W / 2, H);
-  ctx.stroke();
   ctx.setLineDash([]);
-
-  // Midline circle accent
-  ctx.strokeStyle = "rgba(85, 85, 255, 0.12)";
   ctx.beginPath();
-  ctx.arc(W / 2, H / 2, 60, 0, Math.PI * 2);
+  for (const w of walls) {
+    ctx.moveTo(w.ax, w.ay);
+    ctx.lineTo(w.bx, w.by);
+  }
   ctx.stroke();
+
+  // Center net + midline circle accent: these make sense only for the
+  // standard two-paddle rectangle (a vertical divider). Other field shapes
+  // (task 52) have no center line, so they are drawn only when every wall is
+  // an axis-aligned rectangle edge (exactly four, left/right/top/bottom).
+  const rectField = walls.length === 4 && walls.every((w) => RECT_EDGES[w.edge]);
+  if (rectField) {
+    ctx.strokeStyle = field.net;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 12]);
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 0);
+    ctx.lineTo(W / 2, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(85, 85, 255, 0.12)";
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2, 60, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   // Ball trail
   for (let i = 0; i < state.trail.length; i++) {
@@ -1079,7 +1143,8 @@ window.__apong = {
   slots: () => slots,
   walls: () => walls,
   setWalls: (defs) => {
-    walls = defs.map((d) => ({ wall: d.wall, edge: d.edge, paddles: [] }));
+    walls = defs.map(makeWall);
+    layoutWalls();
     attachPaddlesToWalls();
   },
   modes: MODES,
