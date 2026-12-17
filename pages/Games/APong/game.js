@@ -120,6 +120,12 @@ const currentMode = { value: "medium" };
 // mode switches (same wall) so a mid-rally mode change keeps positions.
 let slots = [];
 
+// A paddle sits on one side of a wall. Its canvas position (paddle's
+// bounding-box top-left, x/y) is the authoritative, controllable value; the
+// wall it is attached to is bound by attachPaddlesToWalls (p.ref) with a
+// drawing angle (p.angle). For the current left/right field the paddles are
+// vertical; oriented drawing (layoutPaddleCenter) makes them sit correctly on
+// any wall, including the slanted 3/4-paddle walls (task 52).
 function makePaddle(wall) {
   return {
     wall,
@@ -132,6 +138,9 @@ function makePaddle(wall) {
     schemes: [], // resolved SCHEMES entries
     kind: "human", // "human" | "cpu"
     preset: null, // cpu: DIFFICULTIES key
+    ref: null, // the wall object this paddle sits on (attachPaddlesToWalls)
+    angle: 0, // paddle's along-wall angle (radians), for oriented drawing
+    cx: 0, cy: 0, // paddle center (derived from the wall, layoutPaddleCenter)
     // per-CPU brain state
     cpuSpeed: 0,
     reactTimer: 0, // frames left until this CPU reacts to the last hit
@@ -150,7 +159,7 @@ function buildSlots() {
     const p = prev[i] || makePaddle(spec.wall);
     if (p.wall !== spec.wall) {
       p.wall = spec.wall;
-      p.x = spec.wall === 0 ? PADDLE_MARGIN : W - PADDLE_MARGIN - PADDLE_W;
+      p.off = H / 2;
     }
     p.schemes = spec.schemes.map((id) => SCHEMES[id]).filter(Boolean);
     const cpuScheme = p.schemes.find((s) => s.kind === "cpu");
@@ -165,6 +174,7 @@ function buildSlots() {
     return p;
   });
   attachPaddlesToWalls();
+  for (const p of slots) layoutPaddleCenter(p);
   rebuildKeyMap();
 }
 
@@ -238,18 +248,48 @@ function layoutWalls() {
     const mx = (w.ax + w.bx) / 2, my = (w.ay + w.by) / 2;
     if ((c.x - mx) * nx + (c.y - my) * ny > 0) { nx = -nx; ny = -ny; }
     w.nx = nx; w.ny = ny;
+    w.dx = dx / len; w.dy = dy / len; // unit direction a -> b (the along-wall axis)
+    w.len = len;
   }
 }
 layoutWalls();
 
 // (Re)attach the current mode's paddles to their walls. Paddles whose wall
-// id is not present in the field are ignored.
+// id is not present in the field are ignored. Also binds each paddle to its
+// wall object (p.ref) and sets its drawing angle (p.angle) so the paddle can
+// sit on any wall orientation.
 function attachPaddlesToWalls() {
   for (const w of walls) w.paddles.length = 0;
   for (const p of slots) {
     const w = walls.find((x) => x.wall === p.wall);
-    if (w) w.paddles.push(p);
+    if (w) {
+      w.paddles.push(p);
+      p.ref = w;
+    } else {
+      p.ref = null;
+    }
   }
+}
+
+// Derive a paddle's center (p.cx, p.cy) and drawing angle from the wall it
+// is attached to, so it is drawn oriented along the wall. The paddle's
+// bounding-box top-left (p.x, p.y) is authoritative for its motion; this only
+// snaps the paddle onto its wall and orients the blade. For the current
+// left/right rectangle the result is identical to the classic vertical paddle
+// (left: x = PADDLE_MARGIN, right: x = W - PADDLE_MARGIN - PADDLE_W, angle 90deg).
+function layoutPaddleCenter(p) {
+  const w = p.ref;
+  if (!w) { p.cx = p.x + PADDLE_W / 2; p.cy = p.y + PADDLE_H / 2; return; }
+  const hl = PADDLE_H / 2, ht = PADDLE_W / 2;
+  // Snap the paddle's center onto the wall: the along-wall coordinate is its
+  // current center projected onto the wall, the across-wall coordinate is a
+  // half-thickness inside the field. This keeps the paddle hugging the wall
+  // even when it is slanted, without changing its along-wall position.
+  const cx0 = p.x + PADDLE_W / 2, cy0 = p.y + PADDLE_H / 2;
+  const s = (cx0 - w.ax) * w.dx + (cy0 - w.ay) * w.dy; // along-wall scalar
+  p.cx = w.ax + w.dx * s - w.nx * ht;
+  p.cy = w.ay + w.dy * s - w.ny * ht;
+  p.angle = Math.atan2(w.dy, w.dx);
 }
 
 // A wall with nothing attached: the ball reflects off the wall's full face,
@@ -1049,14 +1089,21 @@ function draw() {
     ctx.fill();
   }
 
-  // Paddles: human paddles use the selected skin (+ glow), CPUs stay classic
+  // Paddles: human paddles use the selected skin (+ glow), CPUs stay classic.
+  // Each paddle is drawn oriented along its wall (translated to its center,
+  // rotated to the wall's along-wall angle). For the left/right rectangle the
+  // rotation is 90deg, which renders the blade exactly as before.
   const pSkin = selectedPaddleSkin();
   for (const p of slots) {
     const skin = p.kind === "human" ? pSkin : PADDLE_SKINS.classic;
     ctx.shadowColor = skin.glow;
     ctx.shadowBlur = 10;
     ctx.fillStyle = skin.color;
-    ctx.fillRect(p.x, p.y, PADDLE_W, PADDLE_H);
+    ctx.save();
+    ctx.translate(p.cx, p.cy);
+    ctx.rotate(p.angle);
+    ctx.fillRect(-PADDLE_H / 2, -PADDLE_W / 2, PADDLE_H, PADDLE_W);
+    ctx.restore();
   }
   ctx.shadowBlur = 0;
 
