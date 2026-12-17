@@ -1,5 +1,13 @@
 // HandyGold75 - shared navigation: sidebar show/hide (staggered slide in/out),
 // active page, back-to-top.
+//
+// The resting state (dark button styling, the stored hidden preference, the
+// active link) is applied SYNCHRONOUSLY when this script runs - not on
+// DOMContentLoaded. This script sits at the end of <body>, after the sidebar
+// markup, so all its elements already exist. Applying the state synchronously
+// is what kills the flash on page transitions: without it, a page reached via
+// a transition first painted the menu open with raw bright-blue (#44f)
+// buttons, then snapped to the hidden/dark state after DOMContentLoaded.
 
 (function () {
   var KEY = "hg75_sidebar_hidden";
@@ -71,26 +79,14 @@
     }, staggerTotal());
   }
 
-  document.addEventListener("DOMContentLoaded", function () {
+  function init() {
     tagButtons();
 
-    // restore preference (default: visible)
+    // restore preference (default: visible) - synchronously, so the first
+    // paint of this page already shows the right state (no flash, see above)
     var hidden = false;
     try { hidden = localStorage.getItem(KEY) === "1"; } catch (e) {}
     setSidebar(hidden);
-
-    // toggle button
-    var btn = document.getElementById("showhide");
-    if (btn) {
-      btn.addEventListener("click", function () {
-        if (busy) return;
-        if (document.body.classList.contains("sidebar-hidden")) {
-          openWithAnimation();
-        } else {
-          closeWithAnimation();
-        }
-      });
-    }
 
     // mark the active nav link
     var page = (location.pathname.split("/").pop() || "index.html").toLowerCase();
@@ -114,6 +110,19 @@
       });
     });
 
+    // toggle button
+    var btn = document.getElementById("showhide");
+    if (btn) {
+      btn.addEventListener("click", function () {
+        if (busy) return;
+        if (document.body.classList.contains("sidebar-hidden")) {
+          openWithAnimation();
+        } else {
+          closeWithAnimation();
+        }
+      });
+    }
+
     // back to top
     var top = document.getElementById("backtotop");
     if (top) {
@@ -121,5 +130,20 @@
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
     }
-  });
+  }
+
+  // The sidebar markup precedes this script in every page, so the elements
+  // already exist - init() runs NOW, synchronously (readyState is still
+  // "loading" at end of <body>, so a DOMContentLoaded wait would be too late:
+  // the page's first paint happens before it fires, and that first paint is
+  // exactly what the transition flash was).
+  // The fallback only covers the hypothetical head-loaded script (no markup
+  // yet): in that case wait for the document, which still lands before paint.
+  if (document.body && document.getElementById("sidebar")) {
+    init();
+  } else if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 })();
