@@ -8,13 +8,26 @@
   <link rel="stylesheet" href="../../docs/style.css">
 </head>
 <body>
-  <button id="showhide" aria-label="Hide menu"><img src="../../docs/assets/General/Hide-H.svg" alt=""></button>
+  <script>
+    // restore the stored sidebar state BEFORE the sidebar markup below is
+    // parsed, so the first paint never flashes the menu open. docs/nav.js
+    // finishes the job (it is an external file and cannot run before the
+    // first paint, which is exactly what the bright-blue flash was).
+    try {
+      if (localStorage.getItem("hg75_sidebar_hidden") === "1") {
+        document.body.classList.add("sidebar-hidden");
+        var _sb = document.getElementById("showhide");
+        if (_sb) _sb.setAttribute("aria-label", "Show menu");
+      }
+    } catch (e) {}
+  </script>
+  <button id="showhide" class="dark" aria-label="Hide menu"><img src="../../docs/assets/General/Hide-H.svg" alt=""></button>
   <nav id="sidebar">
-    <a class="nav" data-page="index.html" href="../../index.html">Home</a>
-    <a class="nav" data-page="links.html" href="links.html">Links</a>
-    <a class="nav" data-page="contact.html" href="../Contact/contact.html">Contact</a>
-    <a class="nav" data-page="spotify.html" href="../Spotify/spotify.html">Spotify</a>
-    <a class="nav" data-page="games.html" href="../Games/games.html">Games</a>
+    <a class="nav dark" data-page="index.html" href="../../index.html">Home</a>
+    <a class="nav dark" data-page="links.html" href="links.html">Links</a>
+    <a class="nav dark" data-page="contact.html" href="../Contact/contact.html">Contact</a>
+    <a class="nav dark" data-page="spotify.html" href="../Spotify/spotify.html">Spotify</a>
+    <a class="nav dark" data-page="games.html" href="../Games/games.html">Games</a>
   </nav>
   <main id="mainpage">
     <div class="content">

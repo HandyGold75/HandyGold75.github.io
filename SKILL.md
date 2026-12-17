@@ -48,13 +48,26 @@ The site itself (excluding the games) is ~1,200 lines; the APong game adds ~1,25
 
 ```html
 <body>
-  <button id="showhide" aria-label="Hide menu"><img src="../../docs/assets/General/Hide-H.svg" alt=""></button>
+  <script>
+    // restore the stored sidebar state BEFORE the sidebar markup below is
+    // parsed, so the first paint never flashes the menu open. docs/nav.js
+    // finishes the job (it is an external file and cannot run before the
+    // first paint, which is exactly what the bright-blue flash was).
+    try {
+      if (localStorage.getItem("hg75_sidebar_hidden") === "1") {
+        document.body.classList.add("sidebar-hidden");
+        var _sb = document.getElementById("showhide");
+        if (_sb) _sb.setAttribute("aria-label", "Show menu");
+      }
+    } catch (e) {}
+  </script>
+  <button id="showhide" class="dark" aria-label="Hide menu"><img src="../../docs/assets/General/Hide-H.svg" alt=""></button>
   <nav id="sidebar">
-    <a class="nav" data-page="index.html" href="../../index.html">Home</a>
-    <a class="nav" data-page="links.html" href="../Links/links.html">Links</a>
-    <a class="nav" data-page="contact.html" href="../Contact/contact.html">Contact</a>
-    <a class="nav" data-page="spotify.html" href="../Spotify/spotify.html">Spotify</a>
-    <a class="nav" data-page="games.html" href="../Games/games.html">Games</a>
+    <a class="nav dark" data-page="index.html" href="../../index.html">Home</a>
+    <a class="nav dark" data-page="links.html" href="../Links/links.html">Links</a>
+    <a class="nav dark" data-page="contact.html" href="../Contact/contact.html">Contact</a>
+    <a class="nav dark" data-page="spotify.html" href="../Spotify/spotify.html">Spotify</a>
+    <a class="nav dark" data-page="games.html" href="../Games/games.html">Games</a>
   </nav>
   <main id="mainpage">
     <div class="content">
@@ -137,7 +150,7 @@ Edit the `LINKS` array at the top of `pages/Links/links.js` — that is the sing
 1. Create `pages/<Name>/` and put the page files in it: `<name>.html` plus `<name>.css` / `<name>.js` when the page has them (copy `pages/Spotify/spotify.html` as the minimal skeleton).
 2. Fix the path prefixes: from a page folder `../../` = site root, `../../docs/` = shared css/js/assets, `../<Other>/` = sibling page. (`index.html` and `404.html` stay at root and use `docs/...` / `pages/...`.)
 3. Change `<title>` if desired and the `<h1>`.
-4. Add `<a class="nav" data-page="<name>.html" href="<relative href>">Label</a>` to **the sidebar of every page** (the sidebar block is duplicated per page — there is no shared include, by design). `data-page` is the bare lowercase filename; `nav.js` matches it against the last segment of the URL automatically.
+4. Add `<a class="nav dark" data-page="<name>.html" href="<relative href>">Label</a>` to **the sidebar of every page** (the sidebar block is duplicated per page — there is no shared include, by design). `data-page` is the bare lowercase filename; `nav.js` matches it against the last segment of the URL automatically. The `dark` class and the inline `sidebar-hidden` restore script in the skeleton are required: they apply the nav's resting state before the first paint, so a page switch/reload never flashes the menu open with raw blue buttons (task 73).
 5. Page-specific JS: load after `../../docs/nav.js`, and keep it in the page's own folder. `docs/transition.js` stays the **last** script on every page (page in/out animation; the links page relies on its `hg75-page-in-done` event).
 
 ### 4.4 Spotify now-playing widget (Stage 2, target: `spotify.html`)
