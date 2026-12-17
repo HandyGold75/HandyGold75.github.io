@@ -271,25 +271,17 @@ function attachPaddlesToWalls() {
   }
 }
 
-// Derive a paddle's center (p.cx, p.cy) and drawing angle from the wall it
-// is attached to, so it is drawn oriented along the wall. The paddle's
-// bounding-box top-left (p.x, p.y) is authoritative for its motion; this only
-// snaps the paddle onto its wall and orients the blade. For the current
-// left/right rectangle the result is identical to the classic vertical paddle
-// (left: x = PADDLE_MARGIN, right: x = W - PADDLE_MARGIN - PADDLE_W, angle 90deg).
+// Derive a paddle's center (p.cx, p.cy) and drawing angle from the wall it is
+// attached to, so it is drawn oriented along the wall. The paddle's bounding
+// box (p.x, p.y, top-left) is authoritative for its motion; for the current
+// left/right rectangle the wall is vertical, so the center is simply the
+// bounding-box center and the result is identical to the classic vertical
+// paddle (left: x = PADDLE_MARGIN, right: x = W - PADDLE_MARGIN - PADDLE_W).
+// p.angle is the wall's along-wall angle, used for oriented drawing.
 function layoutPaddleCenter(p) {
-  const w = p.ref;
-  if (!w) { p.cx = p.x + PADDLE_W / 2; p.cy = p.y + PADDLE_H / 2; return; }
-  const hl = PADDLE_H / 2, ht = PADDLE_W / 2;
-  // Snap the paddle's center onto the wall: the along-wall coordinate is its
-  // current center projected onto the wall, the across-wall coordinate is a
-  // half-thickness inside the field. This keeps the paddle hugging the wall
-  // even when it is slanted, without changing its along-wall position.
-  const cx0 = p.x + PADDLE_W / 2, cy0 = p.y + PADDLE_H / 2;
-  const s = (cx0 - w.ax) * w.dx + (cy0 - w.ay) * w.dy; // along-wall scalar
-  p.cx = w.ax + w.dx * s - w.nx * ht;
-  p.cy = w.ay + w.dy * s - w.ny * ht;
-  p.angle = Math.atan2(w.dy, w.dx);
+  p.cx = p.x + PADDLE_W / 2;
+  p.cy = p.y + PADDLE_H / 2;
+  if (p.ref) p.angle = Math.atan2(p.ref.dy, p.ref.dx);
 }
 
 // A wall with nothing attached: the ball reflects off the wall's full face,
@@ -312,32 +304,33 @@ function stationaryBounce(w) {
   ball.vy -= 2 * vn * w.ny;
 }
 
-// A single paddle's collision on its wall. (Top/bottom paddle orientations
-// arrive with the 3/4-paddle field, task 52.)
+// A single paddle's collision on its wall. Generic — it works for any wall
+// orientation: the ball bounces when its edge reaches the paddle's inner face
+// (PADDLE_W from the wall line, into the field) within the paddle's length
+// span. A ball that is outside the paddle's span slips past (a miss) and can
+// score. For the current left/right rectangle this reduces exactly to the
+// classic test (window [p.x-6, p.x+PADDLE_W] on x, [p.y-8, p.y+PADDLE_H+8] on y).
 function paddleCollision(p) {
-  if (p.wall === 0) {
-    if (
-      ball.vx < 0 &&
-      ball.x - BALL_R <= p.x + PADDLE_W &&
-      ball.x - BALL_R >= p.x - 6 &&
-      ball.y >= p.y - BALL_R &&
-      ball.y <= p.y + PADDLE_H + BALL_R
-    ) {
-      ball.x = p.x + PADDLE_W + BALL_R;
-      paddleHit(p);
-    }
-  } else if (p.wall === 1) {
-    if (
-      ball.vx > 0 &&
-      ball.x + BALL_R >= p.x &&
-      ball.x + BALL_R <= p.x + PADDLE_W + 6 &&
-      ball.y >= p.y - BALL_R &&
-      ball.y <= p.y + PADDLE_H + BALL_R
-    ) {
-      ball.x = p.x - BALL_R;
-      paddleHit(p);
-    }
-  }
+  const w = p.ref;
+  if (!w) return;
+  // The ball must be moving toward the paddle (toward the wall).
+  if (ball.vx * w.nx + ball.vy * w.ny <= 0) return;
+  // Signed distance of the ball center from the wall line (negative inside).
+  const d = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny;
+  // The ball's outward edge reaches the paddle's inner face when the center is
+  // at d = -(PADDLE_W + BALL_R). A tolerance on the far side (12px past the
+  // face) lets a fast ball that has overshot the thin paddle in one frame still
+  // register the hit (the ball can no longer be inside the paddle).
+  const near = -(PADDLE_W + BALL_R);
+  const far = 12 - BALL_R;
+  if (d < near || d > far) return;
+  // The ball must be within the paddle's length span; otherwise it is a miss.
+  const s = (ball.x - p.cx) * w.dx + (ball.y - p.cy) * w.dy;
+  if (Math.abs(s) > PADDLE_H / 2 + BALL_R) return;
+  // Snap the ball so its outward edge sits on the paddle's inner face.
+  ball.x += (near - d) * w.nx;
+  ball.y += (near - d) * w.ny;
+  paddleHit(p);
 }
 
 // Key -> {paddle, dir} lookup for the current mode (both e.key and e.code
@@ -503,6 +496,7 @@ function resetGame() {
     p.vy = 0;
     p.prevY = p.y;
     p.input = { up: false, down: false };
+    layoutPaddleCenter(p);
   }
   ball.x = W / 2;
   ball.y = H / 2;
@@ -607,6 +601,7 @@ function updateSlots(dt) {
     p.prevY = p.y;
     if (p.kind === "human") updateHumanPaddle(p, dt);
     else updateCpuPaddle(p, dt);
+    layoutPaddleCenter(p); // keep the center/angle in sync with the live y
   }
 }
 
@@ -669,26 +664,35 @@ function updateCpuPaddle(p, dt) {
 }
 
 function paddleHit(p) {
-  // Relative position: -1 (hit top) .. +1 (hit bottom)
-  const rel = (ball.y - (p.y + PADDLE_H / 2)) / (PADDLE_H / 2 + BALL_R);
-  const clamped = Math.max(-1, Math.min(1, rel));
+  const w = p.ref;
+  // Contact offset along the paddle's wall, normalized to -1 (the a-end, i.e.
+  // "top" for the left/right rectangle) .. +1 (the b-end, "bottom").
+  const s = (ball.x - p.cx) * w.dx + (ball.y - p.cy) * w.dy;
+  const clamped = Math.max(-1, Math.min(1, s / (PADDLE_H / 2 + BALL_R)));
   const maxAngle = (50 * Math.PI) / 180;
   const angle = clamped * maxAngle;
 
   ball.speed = Math.min(ball.maxSpeed, ball.speed + ball.speedUp);
-  const direction = p.wall === 0 ? 1 : -1;
-  ball.vx = Math.cos(angle) * ball.speed * direction;
-  ball.vy = Math.sin(angle) * ball.speed;
+  // Return along the wall's inward normal, deflected by `angle` toward the
+  // contact point (the inward normal rotated by the along-wall direction).
+  // For the left/right rectangle this reduces exactly to the classic
+  // vx = cos(angle)*speed*dir, vy = sin(angle)*speed (both walls have the same
+  // along-wall direction, (0,1), so the deflection is screen-consistent).
+  const cosA = Math.cos(angle), sinA = Math.sin(angle);
+  ball.vx = (-w.nx * cosA + w.dx * sinA) * ball.speed;
+  ball.vy = (-w.ny * cosA + w.dy * sinA) * ball.speed;
 
-  // Paddle momentum: a moving paddle pushes the ball a bit in the direction
-  // it was traveling. The punch is capped (maxPunch) and the total speed is
-  // clamped to maxSpeed, so extreme paddle velocities cannot be abused.
+  // Paddle momentum: a moving paddle pushes the ball a bit along the wall in
+  // the direction it was traveling. The punch is capped (maxPunch) and the
+  // total speed is clamped to maxSpeed, so extreme paddle velocities cannot be
+  // abused. (For the vertical rectangle this is the classic ball.vy += punchV.)
   const punchV = clamp(
     paddleDeltaAtHit(p) * MOMENTUM.transfer,
     -MOMENTUM.maxPunch,
     MOMENTUM.maxPunch
   );
-  ball.vy += punchV;
+  ball.vx += punchV * w.dx;
+  ball.vy += punchV * w.dy;
   ball.spin = punchV * MOMENTUM.spinFactor; // slight curve in flight
   const totalSpeed = Math.hypot(ball.vx, ball.vy);
   if (totalSpeed > ball.maxSpeed) {
