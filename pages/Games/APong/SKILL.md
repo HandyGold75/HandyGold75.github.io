@@ -12,18 +12,21 @@ unless noted). Plain HTML/CSS/JS — no frameworks, no build step, no dependenci
 ## Architecture: schemes, modes, slots, walls (tasks 66 & 67)
 
 The game is built out of four tables so the **number of paddles and the
-number of walls are both dynamic** (3/4-paddle modes are a future task — only
-two-slot modes and the four-wall rectangle ship today):
+number of walls are both dynamic** — 2 (rectangle, the classic layout), 3
+(triangle) and 4 (square) paddle modes all ship (tasks 52 & 82):
 
 - **`SCHEMES`** — the available control schemes. Human schemes map keys to a
-  direction (`wasd`, `arrows`, `mouse` — a slot may combine several); CPU schemes
-  attach a brain (`easy`/`medium`/`hard` → the `DIFFICULTIES` presets
-  `medium`/`hard`/`expert`). Adding a scheme = one table entry.
-- **`MODES`** — a mode is a list of **slots**: `{ schemes: [ids], wall: 0|1 }`.
-  The wall fixes the paddle's x (0 = left, 1 = right); the schemes decide its
-  control. The slot count is NOT fixed — a 3/4-paddle mode is a new entry in
-  this table (see `apong-test.js`, which registers and plays 3- and 4-slot
-  modes). The current frontend assumes exactly two slots (one per wall).
+  direction (`wasd`, `arrows`, `mouse`, `ujk`, `ij` — a slot may combine
+  several); CPU schemes attach a brain (`easy`/`medium`/`hard` → the
+  `DIFFICULTIES` presets `medium`/`hard`/`expert`). Adding a scheme = one
+  table entry.
+- **`MODES`** — a mode is a list of **slots**: `{ schemes: [ids], wall: n }`
+  plus a `field` shape id. The wall fixes the paddle's wall (and its
+  orientation via `layoutPaddleCenter`); the schemes decide its control. The
+  slot count is NOT fixed: 2-slot rectangle modes, 3-slot `tri3`/`tri3v`
+  (triangle field) and 4-slot `sq4`/`sq4v` (square field) modes, plus the
+  generated `cpu-3-*`/`cpu-4-*` modes (1 human + rest CPU, see §4).
+  `apong-test.js` registers and plays 3- and 4-slot modes.
 - **`slots`** — the live paddle objects, one per slot of the current mode
   (built by `buildSlots()` on every mode change; paddles are reused per
   index so positions survive a mode switch). Input (`keyMap`), updating
@@ -31,25 +34,31 @@ two-slot modes and the four-wall rectangle ship today):
   `slots` — nothing else hardcodes a paddle count.
 
 - **`walls`** (task 67) — the **field boundary**, a list of walls (dynamic
-  count). The current field is a rectangle (4 walls): the two side walls
+  count). The default field is a rectangle (4 walls): the two side walls
   (`wall 0` = left, `wall 1` = right) each carry an **attached paddle
   (active)** and the two horizontal walls (`wall 2` = top, `wall 3` = bottom)
-  carry **nothing (stationary)** — the ball bounces off their full face. A
-  wall **with** an attached paddle is *active*: the paddle moves by its
-  scheme and a ball that gets past it can score. A wall with **nothing
-  attached** is *stationary*: the ball reflects off the wall's full face, as
-  if it were a stationary paddle. Collision is driven by the registry: for
-  each wall, either its paddles (`paddleCollision`) or a full-face
-  `stationaryBounce`. `attachPaddlesToWalls()` re-binds paddles to their wall
-  on every mode change; `setWalls(defs)` (dev hook) reconfigures the field on
-  the fly (the 3/4-paddle modes, task 52, will reconfigure it into a
-  triangle (3 walls) or square (4 walls)).
+  carry **nothing (stationary)** — the ball bounces off their full face. The
+  3/4-paddle modes (task 52) switch the field to a **triangle** (3 walls: the
+  left wall plus two slants) or a **square** (4 walls), with one paddle on
+  every wall — driven by the mode's `field` id through `applyModeShape()`
+  (`FIELD_SHAPES` table: rectangle/triangle/square). A wall **with** an
+  attached paddle is *active*: the paddle moves by its scheme and a ball that
+  gets past it can score. A wall with **nothing** attached is *stationary*:
+  the ball reflects off the wall's full face, as if it were a stationary
+  paddle. Collision is driven by the registry: for each wall, either its
+  paddles (`paddleCollision`) or a full-face `stationaryBounce`.
+  `attachPaddlesToWalls()` re-binds paddles to their wall on every mode
+  change; `setWalls(defs)` (dev hook) reconfigures the field on the fly.
 
 Scoring is **per wall**: the ball passing an edge scores the opposite wall
-(`state.scores[wall]`); paddles sharing a wall score together. The scoreboard
-shows the two walls (the exactly-2 assumption). `wall 0` = the "You/Player 1"
-side, `wall 1` = the "CPU/Player 2" side. `window.__apong` exposes the live
-state/slots/walls + `registerMode`/`setMode` + `setWalls` for the test harness (and for future
+(`state.scores[wall]`; the opposite wall is found via the wall normals —
+`oppositeWall()`); paddles sharing a wall score together. The scoreboard is
+**dynamic** (`buildScoreboard`, task 82): one block per wall that carries a
+paddle — two in the rectangle (the side walls; top/bottom are stationary and
+score nothing), three in the triangle, four in the square — with labels from
+`sideLabel()` ("YOU"/"CPU n" in CPU modes, "PLAYER n" in VS).
+`window.__apong` exposes the live state/slots/walls +
+`registerMode`/`setMode` + `setWalls` for the test harness (and for future
 multiplayer/dev work).
 
 ## Before you work on a task
@@ -92,9 +101,11 @@ Every CPU paddle runs the same wall-aware brain (`updateCpuPaddle`) with its pre
 - **Step motion** — proportional step (`diff × 0.15`) plus a minimum creep, capped at the paddle's `cpuSpeed` px/frame.
 - **Rally ramp** — every 6th human hit, each CPU's speed grows by its preset's `ramp`, capped at `speedCap`, to keep long rallies tense.
 
-## 4. Mode selector (`#difficulty`)
+## 4. Mode selector (`#difficulty`) + paddle-count selector (`#paddles`)
 
-Selector labelled **Mode** in the UI (internal key `#difficulty`). Each entry is a mode in `MODES` — a list of `{schemes, wall}` slots (see the architecture section) — applied live via `applyMode()` (safe mid-rally; on game over it refreshes the overlay). Mode keys are unchanged; display names as before:
+Two selectors combine into one mode (task 82 / 52): **Mode** (`#difficulty`) picks the brain, **Paddles** (`#paddles`, 2/3/4) picks the field shape and paddle count. `computeModeKey(modeBase, count)` maps the pair onto a `MODES` key: count 2 → the classic key; count 3/4 + CPU mode → the generated `cpu-3-<base>` / `cpu-4-<base>` key (1 human on wall 0 with the base's human schemes, the rest CPU on walls 1..n-1 with the base's CPU brain — created once at load, not per selection); count 3/4 + VS → `tri3v` / `sq4v` (all paddles human). Both are applied live via `applyMode()` (safe mid-rally; on game over it refreshes the overlay).
+
+Base (2-pad) modes:
 
 | Mode (key) | Shown as | Slots (wall: schemes → control) | Serve speed |
 |---|---|---|---|
@@ -103,7 +114,9 @@ Selector labelled **Mode** in the UI (internal key `#difficulty`). Each entry is
 | expert | Hard | 0: wasd+arrows+mouse (human) · 1: `hard` (CPU preset `expert`) | 7.5 |
 | human | VS | 0: wasd+mouse (human) · 1: arrows (human) | 6.5 |
 
-**`human` = local two-player coop ("VS"): both slots are human.** `isCoopMode()` (all slots human) drives the labels and cosmetics rules; the right paddle is plain human input via the arrows scheme (Arrow Up/Down, Numpad 8/2) with the same 7.5 px/frame feel. Consequences:
+3/4-pad modes (the paddle-count axis): `tri3`/`sq4` are the canonical 3/4-pad definitions (triangle/square field); `cpu-3-*`/`cpu-4-*` derive from them per difficulty (generated once at load from `computeModeKey`); `tri3v`/`sq4v` are the all-human VS variants — wall 0: wasd+mouse, wall 1: arrows, wall 2: `ujk` (U up / O down), wall 3: `ij` (I up / J down — the extra human schemes added so no two paddles share a key), serve speed 6.5.
+
+**`human`/`tri3v`/`sq4v` = local coop ("VS"): all slots are human.** `isCoopMode()` (all slots human) drives the labels and cosmetics rules; the human paddles are plain key input (arrows on wall 1, `ujk`/`ij` on walls 2/3) with the same 7.5 px/frame feel. Consequences:
 
 - **Input** — each key routes to the paddle that owns its scheme (`keyMap`); `keyup` clears per key, and `buildSlots()` resets input on a mode switch, so a key held across a mode switch can't stick.
 - **Paddle momentum** — `paddleDeltaAtHit(p)` uses the human paddle's actual last-frame movement (`p.y - p.prevY`) in every mode, so a flicking paddle can punch/spin the ball too; a CPU paddle's own `vy` stands in.

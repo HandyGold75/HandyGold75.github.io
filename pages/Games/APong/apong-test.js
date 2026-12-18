@@ -164,7 +164,7 @@ check("default mode is 'Easy' (medium)", sl().length === 2);
 check("left slot is human, right slot is CPU (Easy)", sl()[0].kind === "human" && sl()[1].kind === "cpu");
 check("CPU preset is 'medium' (the Easy brain)", sl()[1].preset === "medium");
 check("mouse belongs to the human slot (Easy)", !sl()[1].schemes.some((s) => s.mouse) && sl()[0].schemes.some((s) => s.mouse));
-check("scoreboard labels You / CPU", label("score-label-player") === "You" && label("score-label-cpu") === "CPU");
+check("scoreboard labels You / CPU", label("score-label-0") === "You" && label("score-label-1") === "CPU");
 
 // --- 2: switching modes keeps 2 slots, swaps schemes/brain ---
 api.setMode("expert");
@@ -175,7 +175,7 @@ api.setMode("human");
 check("VS: two humans, no CPU", humanCount() === 2 && cpuCount() === 0);
 check("VS: left keeps mouse, right is arrows", sl()[0].schemes.some((s) => s.mouse) && !sl()[1].schemes.some((s) => s.mouse));
 check("VS: serve speed 6.5", api.ball.baseSpeed === 6.5);
-check("VS: scoreboard labels Player 1 / Player 2", label("score-label-player") === "Player 1" && label("score-label-cpu") === "Player 2");
+check("VS: scoreboard labels Player 1 / Player 2", label("score-label-0") === "Player 1" && label("score-label-1") === "Player 2");
 api.setMode("medium");
 check("back to Easy: CPU preset 'medium', serve speed 5.5", sl()[1].preset === "medium" && api.ball.baseSpeed === 5.5);
 
@@ -241,7 +241,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.ball.x = 15; api.ball.y = 250; api.ball.vx = -10; api.ball.vy = 0;
   pump(5);
   check("ball past left edge -> wall 1 scores", st().scores[0] === 1 && st().scores[1] === 1);
-  check("scores render on the scoreboard", label("score-player") === "1" && label("score-cpu") === "1");
+  check("scores render on the scoreboard", label("score-0") === "1" && label("score-1") === "1");
 }
 
 // --- 7: game over at 7, win title per wall ---
@@ -379,6 +379,55 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("right slot is the CPU again", sl()[1].kind === "cpu" && sl()[1].wall === 1);
   api.reset();
   check("reset: ready screen with paddles centered", st().mode === "ready" && sl().every((p) => p.off === p.ref.len / 2));
+}
+
+// --- 9: task 82 — paddle-count selector logic + dynamic scoreboard ---
+{
+  // The 3/4-paddle CPU modes are generated for every difficulty (task 52 rule:
+  // VS = all paddles human, otherwise 1 human + the rest CPU).
+  const gen = ["cpu-3", "cpu-4"].every((p) => ["medium", "hard", "expert"].every((d) => !!api.modes[p + "-" + d]));
+  check("all six generated cpu-<n>-<difficulty> modes registered", gen);
+
+  // The selector logic (Mode × Paddles -> mode key), exactly as the page's
+  // <select> handlers use it: 2 paddles -> the classic keys, VS -> the all-
+  // human tri3v/sq4v, difficulty modes -> the generated cpu-N-<difficulty>.
+  check("computeModeKey: 2 paddles keeps the mode key", api.computeModeKey("medium", 2) === "medium" && api.computeModeKey("human", 2) === "human");
+  check("computeModeKey: VS -> all-human keys", api.computeModeKey("human", 3) === "tri3v" && api.computeModeKey("human", 4) === "sq4v");
+  check("computeModeKey: difficulty -> generated cpu mode (a real key)", ["medium", "hard", "expert"].every((d) => !!api.modes[api.computeModeKey(d, 3)]) && ["medium", "hard", "expert"].every((d) => !!api.modes[api.computeModeKey(d, 4)]));
+
+  // 2-paddle: two scoreboard blocks (the side walls; top/bottom stationary).
+  api.setMode("medium");
+  check("2-pad: two scoreboard blocks (You / CPU)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && sl().length === 2);
+
+  // 3-paddle CPU (triangle): human on wall 0 + a CPU on each slant.
+  api.setMode("cpu-3-medium");
+  check("3-pad: triangle field, three walls", api.walls().length === 3);
+  check("3-pad: one human + two CPUs", humanCount() === 1 && cpuCount() === 2);
+  check("3-pad: scoreboard three blocks (You / CPU / CPU 2)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2");
+
+  // 4-paddle CPU (square): human on wall 0 + a CPU on each of the other walls.
+  api.setMode("cpu-4-expert");
+  check("4-pad: square field, four walls", api.walls().length === 4);
+  check("4-pad: one human + three CPUs", humanCount() === 1 && cpuCount() === 3);
+  check("4-pad: scoreboard four blocks (You / CPU / CPU 2 / CPU 3)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2" && label("score-label-3") === "CPU 3");
+  check("4-pad: every CPU uses the chosen brain (expert)", sl()[1].preset === "expert" && sl()[2].preset === "expert" && sl()[3].preset === "expert");
+
+  // The score values render on every block, one number per wall.
+  api.state.scores = [1, 2, 3, 4];
+  api.setMode("cpu-4-expert"); // re-run applyMode -> updateScores renders the live scores
+  check("scores render on the 4-block scoreboard", label("score-0") === "1" && label("score-1") === "2" && label("score-2") === "3" && label("score-3") === "4");
+
+  // VS with more paddles = every paddle human, labelled Player 1..n.
+  api.setMode("tri3v");
+  check("3-pad VS: all three paddles human", sl().every((p) => p.kind === "human"));
+  check("3-pad VS: scoreboard labels Player 1/2/3", label("score-label-0") === "Player 1" && label("score-label-1") === "Player 2" && label("score-label-2") === "Player 3");
+  api.setMode("sq4v");
+  check("4-pad VS: all four paddles human", sl().every((p) => p.kind === "human"));
+  check("4-pad VS: scoreboard labels Player 1..4", label("score-label-0") === "Player 1" && label("score-label-3") === "Player 4");
+
+  // The controls hint names each paddle's keys for the current mode.
+  api.setMode("cpu-4-expert");
+  check("controls hint names the human paddle's keys", label("controls-hint").includes("W/S") && label("controls-hint").includes("Space"));
 }
 
 console.log("== " + pass + " passed, " + fail + " failed ==");

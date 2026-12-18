@@ -43,6 +43,12 @@
             <option value="expert">Hard</option>
             <option value="human">VS</option>
           </select>
+          <label class="select-label" for="paddles">Paddles</label>
+          <select id="paddles" class="toolbar-select">
+            <option value="2" selected>2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+          </select>
           <label class="select-label" for="theme">Theme</label>
           <select id="theme" class="toolbar-select">
             <option value="midnight">Midnight</option>
@@ -53,16 +59,8 @@
           </select>
         </div>
 
-        <div class="scoreboard">
-          <div class="score-block">
-            <span class="score-label" id="score-label-player">You</span>
-            <span class="score" id="score-player">0</span>
-          </div>
-          <div class="score-block">
-            <span class="score-label" id="score-label-cpu">CPU</span>
-            <span class="score" id="score-cpu">0</span>
-          </div>
-        </div>
+        <!-- one score block per wall, built by game.js (buildScoreboard) -->
+        <div class="scoreboard" id="scoreboard"></div>
 
         <div class="canvas-shell">
           <canvas id="game" width="800" height="500"></canvas>
@@ -78,9 +76,7 @@
           </div>
         </div>
 
-        <div class="controls-hint">
-          <span>Move: mouse, W/S, ↑/↓ &nbsp;·&nbsp; Space: start / pause &nbsp;·&nbsp; R: restart &nbsp;·&nbsp; Mode, paddles &amp; theme in the dropdowns above &nbsp;·&nbsp; VS: P2 uses arrows or numpad</span>
-        </div>
+        <div class="controls-hint" id="controls-hint"></div>
       </div>
     </div>
   </main>

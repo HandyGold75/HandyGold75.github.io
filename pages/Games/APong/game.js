@@ -7,11 +7,10 @@ const overlay = document.getElementById("overlay");
 const overlayTitle = document.getElementById("overlay-title");
 const overlayText = document.getElementById("overlay-text");
 const startBtn = document.getElementById("start-btn");
-const scorePlayerEl = document.getElementById("score-player");
-const scoreCpuEl = document.getElementById("score-cpu");
-const scoreLabelPlayerEl = document.getElementById("score-label-player");
-const scoreLabelCpuEl = document.getElementById("score-label-cpu");
+const scoreboardEl = document.getElementById("scoreboard");
+const controlsHintEl = document.getElementById("controls-hint");
 const difficultySelect = document.getElementById("difficulty");
+const paddleSelect = document.getElementById("paddles");
 const themeSelect = document.getElementById("theme");
 
 const W = canvas.width;
@@ -36,8 +35,8 @@ const STATE = {
 // Scores are per wall, sized to the current wall count: scores[w.wall] holds
 // that wall's total. A point goes to the wall the ball passed on the opposite
 // side (the geometrically opposite wall, see oppositeWall()); paddles sharing
-// a wall score together. The fixed two-slot scoreboard displays the first two
-// walls (wall 0 / wall 1), which exist in every field shape.
+// a wall score together. The scoreboard shows one block per wall that has a
+// paddle (the two side walls in a rectangle, every wall in triangle/square).
 const state = {
   mode: STATE.READY,
   scores: [0, 0], // per-wall scores, sized to walls.length by startGame()
@@ -56,15 +55,15 @@ const state = {
 // all driven by the scheme, so adding a scheme is one table entry plus a
 // reference from a mode — nothing else changes.
 const SCHEMES = {
-  wasd: { kind: "human", up: ["w", "W"], down: ["s", "S"] },
-  arrows: { kind: "human", up: ["ArrowUp", "Numpad8"], down: ["ArrowDown", "Numpad2"] },
-  mouse: { kind: "human", mouse: true },
+  wasd: { kind: "human", name: "W/S", up: ["w", "W"], down: ["s", "S"] },
+  arrows: { kind: "human", name: "\u2191/\u2193", up: ["ArrowUp", "Numpad8"], down: ["ArrowDown", "Numpad2"] },
+  mouse: { kind: "human", name: "mouse", mouse: true },
   // A 4th human scheme (U/O up/down + K) so an all-human 3/4-paddle match
   // never shares a key with the other three (WASD / arrows / mouse).
-  ujk: { kind: "human", up: ["u", "U"], down: ["o", "O"] },
+  ujk: { kind: "human", name: "U/O", up: ["u", "U"], down: ["o", "O"] },
   // A 4th human scheme (I/J up/down) so a 4-paddle all-human match can give
   // every paddle its own keys without any scheme sharing a key with another.
-  ij: { kind: "human", up: ["i", "I"], down: ["j", "J"] },
+  ij: { kind: "human", name: "I/J", up: ["i", "I"], down: ["j", "J"] },
   // The CPU schemes are the "easy / medium / hard" brains. The task's naming
   // (easy/medium/hard) maps onto the preset keys, whose display names shifted
   // (see DIFFICULTIES): scheme "easy" runs the preset shown as "Easy".
@@ -101,9 +100,10 @@ const DIFFICULTY_ORDER = ["medium", "hard", "expert"];
 // A mode is a list of slots: { schemes: [scheme ids], wall: 0 | 1 }. The
 // wall fixes the paddle's x; the attached schemes decide its control (a
 // human slot may combine several input schemes, a CPU slot carries its
-// brain). The slot count is NOT fixed — modes for 3/4 paddles are added by
-// extending this table (task 52). The current frontend assumes exactly two
-// slots (one per wall), so the displayed modes keep that shape.
+// brain). The slot count is NOT fixed: the 3/4-pad modes below (task 52)
+// carry 3 or 4 slots, and the frontend is fully dynamic — the scoreboard
+// builds one block per scoring wall and the paddles selector (2/3/4) picks
+// the field shape (see §4 of SKILL.md).
 const MODES = {
   medium: { label: "Easy", field: "rectangle", slots: [
     { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
@@ -152,6 +152,11 @@ const MODES = {
   ]},
 };
 const currentMode = { value: "medium" };
+// The paddle-count selector (2 / 3 / 4) is a second axis on top of the Mode
+// (difficulty) selector (task 82 / 52): it fixes the field shape and how
+// many paddles there are; the Mode axis fixes who drives them (VS = all
+// human, otherwise 1 human + the rest CPU).
+let currentPaddleCount = 2;
 
 // ---------- Slots (the live paddles) ----------
 // One paddle object per slot of the current mode. Paddles are reused across
@@ -161,9 +166,9 @@ let slots = [];
 // A paddle sits on one side of a wall. Its canvas position (paddle's
 // bounding-box top-left, x/y) is the authoritative, controllable value; the
 // wall it is attached to is bound by attachPaddlesToWalls (p.ref) with a
-// drawing angle (p.angle). For the current left/right field the paddles are
-// vertical; oriented drawing (layoutPaddleCenter) makes them sit correctly on
-// any wall, including the slanted 3/4-paddle walls (task 52).
+// drawing angle (p.angle). `off` is the along-wall scalar of the paddle
+// center; layoutPaddleCenter derives cx/cy so a paddle sits correctly on any
+// wall, including the slanted triangle walls (task 52).
 function makePaddle(wall) {
   return {
     wall,
@@ -354,6 +359,74 @@ function attachPaddlesToWalls() {
 // Look up the wall object by its wall id.
 const wallById = (id) => walls.find((w) => w.wall === id);
 
+// ---------- Mode selection (task 82 / 52) ----------
+// The two selectors combine into one MODES key: the Mode axis (medium/hard/
+// expert/human) fixes the brain (and whether it is VS), the paddle count
+// (2/3/4) fixes the field shape. 2 paddles map straight onto the classic
+// keys; 3/4 paddles derive their mode from the mode base (CPU mode: the human
+// paddle keeps the base slot's schemes, the rest take the base CPU brain on
+// their own wall — task 52 "VS = all paddles human, otherwise 1 human + rest
+// CPU") or the all-human tri3v/sq4v keys.
+const PADDLE_BASE = { 3: "tri3", 4: "sq4" };
+function computeModeKey(modeBase, count) {
+  if (count === 2) return modeBase;
+  if (modeBase === "human") return count === 3 ? "tri3v" : "sq4v";
+  // The generated CPU mode for this difficulty + paddle count (created above);
+  // key on the mode-base STRING, not the mode object.
+  return "cpu-" + count + "-" + modeBase;
+}
+// The 3/4-paddle CPU modes (task 82): one human paddle on wall 0 with the
+// selected difficulty, the rest CPU on the other walls — generated once from
+// the paddle-count base so the selectors only ever reference existing keys.
+for (const base of ["medium", "hard", "expert"]) {
+  for (const count of [3, 4]) {
+    const key = "cpu-" + count + "-" + base;
+    if (MODES[key]) continue;
+    const def = Object.assign({}, MODES[PADDLE_BASE[count]]);
+    def.label = PADDLE_BASE[count].label + " \u00b7 " + MODES[base].label;
+    const cpuScheme = MODES[base].slots[1].schemes[0];
+    def.slots = [Object.assign({}, MODES[base].slots[0])];
+    for (let w = 1; w < count; w++) def.slots.push({ schemes: [cpuScheme], wall: w });
+    MODES[key] = def;
+  }
+}
+
+// ---------- Dynamic scoreboard (task 82) ----------
+// One block per wall that carries a paddle, rebuilt on every mode change
+// (buildScoreboard): a 2-paddle rectangle shows two blocks (the side walls;
+// top/bottom are stationary and score nothing), a triangle three, a square
+// four. `scoreEls` pairs each block's label/value spans with its wall id so
+// updateScores/updateScoreLabels never assume a fixed layout.
+let scoreEls = []; // [{ label, value, wall }] per scoring wall, in wall order
+// Per-wall scoreboard spans are looked up by id first and created only if
+// absent: in the page the ids are not in the static HTML so this creates them;
+// in the test harness (two game instances over one DOM stub) it makes both
+// instances share the same spans. The block wrapper is recreated each build.
+function scoreElFor(id, cls) {
+  let el = document.getElementById(id);
+  if (!el) { el = document.createElement("span"); el.id = id; }
+  el.className = cls;
+  return el;
+}
+function buildScoreboard() {
+  scoreboardEl.textContent = "";
+  scoreEls = [];
+  for (const w of walls) {
+    if (w.paddles.length === 0) continue; // stationary wall: no block
+    const block = document.createElement("div");
+    block.className = "score-block";
+    const labelEl = scoreElFor("score-label-" + w.wall, "score-label");
+    const valueEl = scoreElFor("score-" + w.wall, "score");
+    block.appendChild(labelEl);
+    block.appendChild(valueEl);
+    scoreboardEl.appendChild(block);
+    scoreEls.push({ label: labelEl, value: valueEl, wall: w.wall });
+  }
+}
+function updateScoreLabels() {
+  for (const e of scoreEls) e.label.textContent = sideLabel(e.wall);
+}
+
 // The wall the ball passed on the opposite side: the wall whose outward normal
 // is the negative of the escape wall's (the two faces pointing at each other
 // across the field). For the default left/right rectangle the escape from the
@@ -474,12 +547,17 @@ function mousePaddle() {
 
 const isCoopMode = () => slots.length > 0 && slots.every((p) => p.kind === "human");
 
-// Side (wall) names for the scoreboard: the two displayed sides are wall 0
-// (left) and wall 1 (right).
+// Side (wall) names for the scoreboard (one per scoring wall, any count):
+// the human wall is "You" (solo modes) or "Player n" (VS/co-op), every
+// CPU wall is "CPU n".
 function sideLabel(wall) {
-  const coop = isCoopMode();
-  if (wall === 0) return coop ? "Player 1" : "You";
-  return coop ? "Player 2" : "CPU";
+  const p = slots.find((s) => s.wall === wall);
+  if (p && p.kind === "human") {
+    const n = slots.filter((s) => s.kind === "human").findIndex((s) => s === p) + 1;
+    return isCoopMode() ? "Player " + n : "You";
+  }
+  const n = slots.filter((s) => s.kind === "cpu").findIndex((s) => s.wall === wall) + 1;
+  return n > 1 ? "CPU " + n : "CPU";
 }
 
 function applyMode(name) {
@@ -497,22 +575,45 @@ function applyMode(name) {
   if (state.mode !== STATE.PLAYING) ball.speed = ball.baseSpeed;
   // Side labels + scores (the scores array is sized to the wall count) + the
   // game-over overlay refresh (a mode change is safe mid-rally).
-  scoreLabelPlayerEl.textContent = sideLabel(0);
-  scoreLabelCpuEl.textContent = sideLabel(1);
+  buildScoreboard();
+  updateScoreLabels();
   updateScores();
+  if (controlsHintEl) controlsHintEl.textContent = controlsHintText();
   if (state.mode === STATE.GAME_OVER) {
     showOverlay(
       winTitle(state.winnerWall),
-      `Final score ${state.scores[0]} – ${state.scores[1]}<br>${mode.label} selected.`,
+      `Final score ${scoreLine()}<br>${mode.label} selected.`,
       "Play again"
     );
   }
 }
 
+// "1–0–2–1" style final-score line, one number per scoring wall in order.
+function scoreLine() {
+  return walls
+    .filter((w) => w.paddles.length > 0)
+    .map((w) => state.scores[w.wall])
+    .join("–");
+}
+
+// Controls readout for the current mode: which keys (and the mouse) drive
+// each paddle, shown under the canvas and on the ready overlay.
+function controlsHintText() {
+  const parts = [];
+  for (const p of slots) {
+    const names = [];
+    for (const s of p.schemes) if (s.kind === "human" && s.name && !names.includes(s.name)) names.push(s.name);
+    if (names.length) parts.push(sideLabel(p.wall) + ": " + names.join(" + "));
+  }
+  if (parts.length) return parts.join(" \u00b7 ") + "  \u00b7  Space: start / pause  \u00b7  R: restart";
+  return "Space: start / pause \u00b7 R: restart";
+}
+
 function winTitle(winnerWall) {
   const coop = isCoopMode();
   if (winnerWall === 0) return coop ? "PLAYER 1 WINS!" : "YOU WIN!";
-  return coop ? "PLAYER 2 WINS!" : "CPU WINS";
+  const n = slots.filter((s) => s.kind === "cpu").findIndex((s) => s.wall === winnerWall) + 1;
+  return coop ? "PLAYER " + n + " WINS!" : (n > 1 ? "CPU " + n + " WINS" : "CPU WINS");
 }
 
 const ball = {
@@ -625,7 +726,7 @@ function resetGame() {
   state.trail = [];
   showOverlay(
     "APONG",
-    'Mouse or W / S / Arrow keys to move.<br>Space to start or pause.<br>Coop: pick "VS" mode — P1 uses W/S, P2 uses arrows or numpad.',
+    controlsHintText() + "<br>Coop: pick the \u201cVS\u201d mode \u2014 every paddle becomes a player.",
     "Start"
   );
 }
@@ -701,8 +802,7 @@ function pointScored(winnerWall) {
 }
 
 function updateScores() {
-  scorePlayerEl.textContent = state.scores[0];
-  scoreCpuEl.textContent = state.scores[1];
+  for (const e of scoreEls) e.value.textContent = state.scores[e.wall] || 0;
 }
 
 // ---------- Overlay ----------
@@ -984,7 +1084,7 @@ const COSMETICS = {
 };
 
 let cosmetics = { unlocked: { paddle: ["classic"], field: ["classic"] }, selected: { paddle: "classic", field: "classic" } };
-let paddleSelect, fieldSelect;
+let paddleSkinSelect, fieldSelect; // cosmetic skin selects (paddleSelect above is the paddle-COUNT select, task 82)
 let populateCosmeticSelects = () => {};
 let unlockToastEl = null;
 let unlockToastTimer = null;
@@ -1107,9 +1207,9 @@ function buildCosmeticsUI() {
   label.className = "select-label";
   label.setAttribute("for", "paddle-skin");
   label.textContent = "Paddle";
-  paddleSelect = document.createElement("select");
-  paddleSelect.id = "paddle-skin";
-  paddleSelect.className = "toolbar-select";
+  paddleSkinSelect = document.createElement("select");
+  paddleSkinSelect.id = "paddle-skin";
+  paddleSkinSelect.className = "toolbar-select";
   const fieldLabel = document.createElement("label");
   fieldLabel.className = "select-label";
   fieldLabel.setAttribute("for", "field-skin");
@@ -1122,7 +1222,7 @@ function buildCosmeticsUI() {
   moreBtn.textContent = "More";
   moreBtn.title = "Cosmetics & progress";
   toolbar.appendChild(label);
-  toolbar.appendChild(paddleSelect);
+  toolbar.appendChild(paddleSkinSelect);
   toolbar.appendChild(fieldLabel);
   toolbar.appendChild(fieldSelect);
   toolbar.appendChild(moreBtn);
@@ -1142,10 +1242,10 @@ function buildCosmeticsUI() {
     }
   };
 
-  paddleSelect.addEventListener("change", () => {
-    cosmetics.selected.paddle = paddleSelect.value;
+  paddleSkinSelect.addEventListener("change", () => {
+    cosmetics.selected.paddle = paddleSkinSelect.value;
     saveCosmetics();
-    paddleSelect.blur(); // keep arrow keys free for the paddles
+    paddleSkinSelect.blur(); // keep arrow keys free for the paddles
   });
   fieldSelect.addEventListener("change", () => {
     cosmetics.selected.field = fieldSelect.value;
@@ -1153,7 +1253,7 @@ function buildCosmeticsUI() {
     fieldSelect.blur();
   });
   populateCosmeticSelects = () => {
-    renderSelect(paddleSelect, "paddle");
+    renderSelect(paddleSkinSelect, "paddle");
     renderSelect(fieldSelect, "field");
   };
   populateCosmeticSelects();
@@ -1319,12 +1419,20 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// ---------- Difficulty & theme controls ----------
+// ---------- Mode / paddle-count / theme controls ----------
 // Blur after a change so arrow keys go to the paddles, not back to the
-// dropdown (a focused <select> would otherwise change the mode on ↑/↓).
+// dropdown (a focused <select> would otherwise change the mode on ↑/↓). The
+// Mode and Paddles selectors combine via computeModeKey (task 82).
 difficultySelect.addEventListener("change", () => {
-  applyMode(difficultySelect.value);
+  applyMode(computeModeKey(difficultySelect.value, currentPaddleCount));
   difficultySelect.blur();
+});
+paddleSelect.addEventListener("change", () => {
+  const count = parseInt(paddleSelect.value, 10) || 2;
+  if (count === currentPaddleCount) return;
+  currentPaddleCount = count;
+  applyMode(computeModeKey(difficultySelect.value, count));
+  paddleSelect.blur();
 });
 themeSelect.addEventListener("change", () => {
   applyTheme(themeSelect.value);
@@ -1359,6 +1467,7 @@ window.__apong = {
   schemes: SCHEMES,
   registerMode: (name, def) => { MODES[name] = def; },
   setMode: applyMode,
+  computeModeKey: (modeBase, count) => computeModeKey(modeBase, count),
   start: startGame,
   reset: resetGame,
 };
