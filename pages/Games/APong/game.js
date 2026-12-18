@@ -33,13 +33,16 @@ const STATE = {
 };
 
 // ---------- Game state ----------
-// Scores are per wall (0 = left, 1 = right). A point goes to the wall the
-// ball passed on the opposite side; paddles sharing a wall score together.
-// The current scoreboard displays the two walls (exactly-2 assumption).
+// Scores are per wall, sized to the current wall count: scores[w.wall] holds
+// that wall's total. A point goes to the wall the ball passed on the opposite
+// side (the geometrically opposite wall, see oppositeWall()); paddles sharing
+// a wall score together. The fixed two-slot scoreboard displays the first two
+// walls (wall 0 / wall 1), which exist in every field shape.
 const state = {
   mode: STATE.READY,
-  scores: [0, 0],
-  serveTo: 1, // 1 = ball goes right (toward wall 1), -1 = left (toward wall 0)
+  scores: [0, 0], // per-wall scores, sized to walls.length by startGame()
+  serveWall: 1, // wall id the ball is served toward (loser-serve rule)
+  serveDir: { x: 1, y: 0 }, // unit vector the serve is launched along (toward the serving wall)
   serveTimer: 0,
   rally: 0,
   winnerWall: -1, // wall that took the match when GAME_OVER, else -1
@@ -271,6 +274,37 @@ function attachPaddlesToWalls() {
   }
 }
 
+// Look up the wall object by its wall id.
+const wallById = (id) => walls.find((w) => w.wall === id);
+
+// The wall the ball passed on the opposite side: the wall whose outward normal
+// is the negative of the escape wall's (the two faces pointing at each other
+// across the field). For the default left/right rectangle the escape from the
+// left (wall 0) is a point for the right (wall 1) and vice versa, exactly as
+// before. Returns null if the field has no such opposite (a degenerate shape).
+function oppositeWall(escapeWall) {
+  let best = null;
+  let bestDot = 1; // anything above this (closer to -1) wins
+  for (const w of walls) {
+    if (w.wall === escapeWall.wall) continue;
+    const dot = w.nx * escapeWall.nx + w.ny * escapeWall.ny;
+    if (dot < bestDot) { bestDot = dot; best = w; }
+  }
+  return best;
+}
+
+// The serve direction: the unit vector from the field centroid toward the
+// middle of the wall segment the ball is being served toward. For the default
+// rectangle this is +x (toward the right wall) or -x (toward the left wall),
+// the classic horizontal serve.
+function serveDirOf(wall) {
+  const c = fieldCentroid();
+  const mx = (wall.ax + wall.bx) / 2, my = (wall.ay + wall.by) / 2;
+  const vx = mx - c.x, vy = my - c.y;
+  const len = Math.hypot(vx, vy) || 1;
+  return { x: vx / len, y: vy / len };
+}
+
 // Derive a paddle's center (p.cx, p.cy) and drawing angle from the wall it is
 // attached to, so it is drawn oriented along the wall. The paddle's bounding
 // box (p.x, p.y, top-left) is authoritative for its motion; for the current
@@ -479,16 +513,16 @@ startBtn.addEventListener("click", () => {
 
 // ---------- Flow control ----------
 function startGame() {
-  state.scores = [0, 0];
+  state.scores = new Array(walls.length).fill(0);
   state.winnerWall = -1;
   updateScores();
   hideOverlay();
-  prepareServe(1);
+  prepareServe(wallById(1) || wallById(0));
 }
 
 function resetGame() {
   state.mode = STATE.READY;
-  state.scores = [0, 0];
+  state.scores = new Array(walls.length).fill(0);
   state.winnerWall = -1;
   updateScores();
   for (const p of slots) {
@@ -527,8 +561,9 @@ function togglePauseOrStart() {
   }
 }
 
-function prepareServe(direction) {
-  state.serveTo = direction;
+function prepareServe(serveWall) {
+  state.serveWall = serveWall.wall;
+  state.serveDir = serveDirOf(serveWall);
   state.serveTimer = 55; // ~0.9s
   state.rally = 0;
   state.trail = [];
@@ -542,16 +577,18 @@ function prepareServe(direction) {
 }
 
 function launchBall() {
-  const angle = (Math.random() * 0.6 - 0.3) * Math.PI; // -54°..+54°
-  ball.vx = Math.cos(angle) * ball.speed * state.serveTo;
+  // Launch along the serve direction with a random ±54° spread around it (the
+  // classic horizontal serve when the direction is horizontal).
+  const base = Math.atan2(state.serveDir.y, state.serveDir.x);
+  const angle = base + (Math.random() * 0.6 - 0.3) * Math.PI;
+  ball.vx = Math.cos(angle) * ball.speed;
   ball.vy = Math.sin(angle) * ball.speed;
   state.mode = STATE.PLAYING;
 }
 
 function pointScored(winnerWall) {
+  if (winnerWall < 0 || winnerWall >= state.scores.length) state.scores = new Array(walls.length).fill(0);
   state.scores[winnerWall]++;
-  // The serve goes to the side that just scored.
-  state.serveTo = winnerWall === 1 ? 1 : -1;
   updateScores();
 
   const winner = state.scores.findIndex((s) => s >= WIN_SCORE);
@@ -573,7 +610,8 @@ function pointScored(winnerWall) {
       "Play again"
     );
   } else {
-    prepareServe(state.serveTo);
+    // The serve goes to the side that just scored.
+    prepareServe(wallById(winnerWall) || wallById(1));
   }
 }
 
@@ -760,12 +798,23 @@ function updateBall(dt) {
     }
   }
 
-  // Scoring: the ball passed all paddles off the field. A left exit is a
-  // point for the right wall (wall 1); a right exit, for the left wall
-  // (wall 0). (Tied to the current left/right field; task 52 generalizes the
-  // pass-through for the triangle/square.)
-  if (ball.x < -BALL_R * 2) pointScored(1);
-  else if (ball.x > W + BALL_R * 2) pointScored(0);
+  // Scoring: the ball passed all paddles off the field — it crossed one of the
+  // wall segments beyond a small margin (BALL_R*2). The escape wall is the one
+  // it is furthest beyond (a ball slipping out of a corner is still a point for
+  // the side it got past, matching the classic rectangle). The point goes to
+  // the wall on the opposite side (oppositeWall: the most anti-parallel face).
+  // Stationary walls reflect the ball before it can cross, so an escape always
+  // goes through a wall the ball got past its paddle on.
+  let escape = null;
+  let bestDist = -Infinity;
+  for (const w of walls) {
+    const d = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny; // >0 = beyond the wall
+    if (d > BALL_R * 2 && d > bestDist) { bestDist = d; escape = w; }
+  }
+  if (escape) {
+    const target = oppositeWall(escape);
+    pointScored(target ? target.wall : escape.wall);
+  }
 }
 
 // ---------- Themes ----------
