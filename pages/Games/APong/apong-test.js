@@ -124,6 +124,10 @@ const isHuman = (p) => p.kind === "human";
 const cpuCount = () => sl().filter(isCpu).length;
 const humanCount = () => sl().filter(isHuman).length;
 const label = (id) => String(document.getElementById(id).textContent); // String(): the browser coerces textContent
+// Paddle position is now the along-wall scalar `off` (its center on the wall
+// line). For the vertical left/right walls used by the 2-paddle tests this is
+// just the paddle's vertical center, so setY(p, center) sets p.off directly.
+const setY = (p, c) => { p.off = c; };
 
 console.log("== APong deterministic tests (real game.js) ==");
 
@@ -178,37 +182,37 @@ check("back to Easy: CPU preset 'medium', serve speed 5.5", sl()[1].preset === "
 // --- 3: control schemes route keys to the right paddle (VS) ---
 api.setMode("human");
 api.start();
-sl()[0].y = 100;
-sl()[1].y = 300;
+setY(sl()[0], 145);
+setY(sl()[1], 345);
 // Arrow keys drive the right paddle in VS (arrows scheme on slot 1)
 keydown("ArrowUp", "ArrowUp");
 pump(10);
-const rightY = sl()[1].y;
-const leftY = sl()[0].y;
-check("VS: ArrowUp moves the right paddle up", rightY < 300 && leftY === 100);
+const rightY = sl()[1].off;
+const leftY = sl()[0].off;
+check("VS: ArrowUp moves the right paddle up", rightY < 345 && leftY === 145);
 keyup("ArrowUp", "ArrowUp");
 // W drives the left paddle (wasd scheme on slot 0)
 keydown("w", "KeyW");
 pump(10);
-check("VS: W moves the left paddle up", sl()[0].y < 100 && sl()[1].y === rightY);
+check("VS: W moves the left paddle up", sl()[0].off < 145 && sl()[1].off === rightY);
 keyup("w", "KeyW");
 // Numpad8 drives the right paddle via the arrows scheme (matched on e.code)
 keydown("8", "Numpad8");
 pump(10);
-check("VS: Numpad8 moves the right paddle up (via e.code)", sl()[1].y < rightY);
+check("VS: Numpad8 moves the right paddle up (via e.code)", sl()[1].off < rightY);
 keyup("8", "Numpad8");
 
 // --- 4: same keys in a CPU mode drive only the human paddle ---
 api.setMode("medium");
 api.start();
-sl()[0].y = 100;
-sl()[1].y = 250;
-const cpuY0 = sl()[1].y;
+setY(sl()[0], 145);
+setY(sl()[1], 295);
+const cpuY0 = sl()[1].off;
 keydown("ArrowUp", "ArrowUp"); // in Easy, arrows belong to the LEFT (human) paddle
 pump(10);
-check("Easy: ArrowUp drives the human (left) paddle", sl()[0].y < 100);
+check("Easy: ArrowUp drives the human (left) paddle", sl()[0].off < 145);
 keyup("ArrowUp", "ArrowUp");
-check("Easy: ArrowUp did not move the CPU paddle", sl()[1].y === cpuY0);
+check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
 
 // --- 5: CPU idle behavior — Easy stays put while the ball moves away ---
 {
@@ -218,9 +222,9 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].y === cpuY0);
   st().mode = "playing";
   api.ball.x = 400; api.ball.y = 250; api.ball.vx = -1; api.ball.vy = 0; // moving away from wall 1
   sl()[1].reactTimer = 0;
-  const y1 = sl()[1].y;
+  const y1 = sl()[1].off;
   pump(5);
-  check("Easy CPU stays put while the ball moves away", sl()[1].y === y1);
+  check("Easy CPU stays put while the ball moves away", sl()[1].off === y1);
 }
 
 // --- 6: scoring is per wall; ball past an edge scores the opposite wall ---
@@ -269,19 +273,19 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].y === cpuY0);
   api.setMode("3p");
   check("3-paddle mode: three slots", sl().length === 3);
   check("3-paddle: one human + two CPUs", humanCount() === 1 && cpuCount() === 2);
-  check("3-paddle: both CPUs on wall 1, human on wall 0", sl().every((p) => (p.wall === 1 ? isCpu(p) : isHuman(p))));
-  check("3-paddle: both CPUs share the right x", sl()[1].x === 800 - 18 - 12 && sl()[2].x === 800 - 18 - 12);
+  check("3-paddle: both CPUs are on wall 1, human on wall 0", sl().every((p) => (p.wall === 1 ? isCpu(p) : isHuman(p))));
+  check("3-paddle: both CPUs share the right wall", sl()[1].wall === 1 && sl()[2].wall === 1);
   // A human hit arms EVERY CPU paddle (both get a reaction delay + aim error).
   st().mode = "playing";
   api.ball.x = 300; api.ball.y = 200; api.ball.vx = -8; api.ball.vy = 0; api.ball.spin = 0;
-  sl()[0].y = 200; // human right in front of the ball
+  setY(sl()[0], 200); // human right in front of the ball
   pump(34); // the ball (8 px/frame from x=300) crosses the human paddle -> hit
   check("3-paddle: human hit sent the ball right", api.ball.vx > 0);
   check("3-paddle: both CPUs have a reaction delay now", sl()[1].reactTimer > 0 && sl()[2].reactTimer > 0);
   // The ball escapes past the right edge: the shared wall (wall 1) gets it.
   st().scores = [0, 0];
   st().mode = "playing";
-  sl()[1].y = 0; sl()[2].y = 0; // deterministic: CPUs parked away from the ball
+  setY(sl()[1], 45); setY(sl()[2], 45); // deterministic: CPUs parked away from the ball
   api.ball.x = 790; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0;
   pump(3);
   check("3-paddle: point scored to the wall the ball passed", st().scores[0] === 1 && st().scores[1] === 0);
@@ -303,20 +307,20 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].y === cpuY0);
   check("4-paddle: wall-0 CPU is preset 'medium' (easy)", sl()[1].kind === "cpu" && sl()[1].preset === "medium");
   // Keyboard routing across four paddles: W (wasd, slot 0) vs ArrowUp (arrows, slot 3)
   api.start();
-  sl()[0].y = 100;
-  sl()[3].y = 300;
+  setY(sl()[0], 145);
+  setY(sl()[3], 345);
   keydown("w", "KeyW");
   keydown("ArrowUp", "ArrowUp");
   pump(10);
-  check("4-paddle: W moved slot 0 up", sl()[0].y < 100);
-  check("4-paddle: ArrowUp moved slot 3 up", sl()[3].y < 300);
+  check("4-paddle: W moved slot 0 up", sl()[0].off < 145);
+  check("4-paddle: ArrowUp moved slot 3 up", sl()[3].off < 345);
   keyup("w", "KeyW");
   keyup("ArrowUp", "ArrowUp");
   // A hit by the wall-1 human (arrows paddle) arms the wall-0 CPU.
   st().mode = "playing";
-  sl()[2].y = 0; // park the wall-1 CPU so only the human paddle can be hit
+  setY(sl()[2], 45); // park the wall-1 CPU so only the human paddle can be hit
   api.ball.x = 770; api.ball.y = 300; api.ball.vx = 8; api.ball.vy = 0;
-  sl()[3].y = 290;
+  setY(sl()[3], 290);
   pump(1);
   check("4-paddle: wall-1 human hit armed the wall-0 CPU (reactTimer set)", sl()[1].reactTimer > 0);
 }
@@ -372,9 +376,9 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].y === cpuY0);
   api.setMode("medium");
   check("back to 2 slots after a 4-slot mode (surplus dropped)", sl().length === 2);
   check("left slot wall 0, right slot wall 1 (wall re-mapped)", sl()[0].wall === 0 && sl()[1].wall === 1);
-  check("right slot is the CPU again", sl()[1].kind === "cpu" && sl()[1].x === 800 - 18 - 12);
+  check("right slot is the CPU again", sl()[1].kind === "cpu" && sl()[1].wall === 1);
   api.reset();
-  check("reset: ready screen with paddles centered", st().mode === "ready" && sl().every((p) => p.y === 500 / 2 - 90 / 2));
+  check("reset: ready screen with paddles centered", st().mode === "ready" && sl().every((p) => p.off === p.ref.len / 2));
 }
 
 console.log("== " + pass + " passed, " + fail + " failed ==");
