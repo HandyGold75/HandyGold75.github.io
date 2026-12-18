@@ -38,9 +38,12 @@ number of walls are both dynamic** — 2 (rectangle, the classic layout), 3
   (`wall 0` = left, `wall 1` = right) each carry an **attached paddle
   (active)** and the two horizontal walls (`wall 2` = top, `wall 3` = bottom)
   carry **nothing (stationary)** — the ball bounces off their full face. The
-  3/4-paddle modes (task 52) switch the field to a **triangle** (3 walls: the
-  left wall plus two slants) or a **square** (4 walls), with one paddle on
-  every wall — driven by the mode's `field` id through `applyModeShape()`
+  3/4-paddle modes (task 52) switch the field to a **triangle** (3 walls,
+  all sides equal — a true equilateral triangle with side = H: the
+  full-height left wall plus two equal slants to the right apex) or a
+  **square** (4 walls, all sides equal — a true square of side
+  H − 2·PADDLE_MARGIN, centered horizontally), with one paddle on every
+  wall (task 91) — driven by the mode's `field` id through `applyModeShape()`
   (`FIELD_SHAPES` table: rectangle/triangle/square). A wall **with** an
   attached paddle is *active*: the paddle moves by its scheme and a ball that
   gets past it can score. A wall with **nothing** attached is *stationary*:
