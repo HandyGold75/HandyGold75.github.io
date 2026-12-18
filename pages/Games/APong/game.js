@@ -227,6 +227,11 @@ function buildSlots() {
 // stationary top/bottom). Triangle (3 walls) and square (4 walls) place the
 // field inside the canvas with a small margin; every wall carries its own
 // paddle in the 3/4-paddle modes.
+// Side length for the equal-sided 3/4-paddle fields (tasks 91/92): the play
+// area's short dimension (the canvas is 800×500, so H − 2·margin). The square
+// is side×side; the triangle is equilateral with this side. Both are centered
+// on the ball's spawn point (W/2, H/2) so the walls surround the center evenly.
+const EQUAL_SIDE = H - 2 * PADDLE_MARGIN;
 const FIELD_SHAPES = {
   rectangle: [
     { wall: 0, edge: "left" },
@@ -234,25 +239,26 @@ const FIELD_SHAPES = {
     { wall: 2, edge: "top" },
     { wall: 3, edge: "bottom" },
   ],
-  // Triangle (task 91): a true equilateral triangle — all three sides equal
-  // (length = H, the canvas height). The vertical base is the full-height
-  // left wall (like the classic left side, wall 0 = the human side); the two
-  // equal slants run from its top/bottom ends to the right apex at
-  // x = PADDLE_MARGIN + H·√3/2, y = H/2, so each slant is exactly H long.
+  // Triangle (task 92): a true equilateral triangle — all three sides equal
+  // (side = EQUAL_SIDE, the same inset as the square) and centered on the
+  // ball's spawn point (W/2, H/2) so the three walls surround the center
+  // evenly. The base is the vertical wall (wall 0, the classic human side),
+  // offset left of center by EQUAL_SIDE·√3/6; the two equal slants meet at
+  // the right apex, offset right of center by EQUAL_SIDE·√3/3 (which puts the
+  // centroid — where the ball spawns — at the field center).
   triangle: [
-    { wall: 0, edge: "left" },
-    { wall: 1, ax: PADDLE_MARGIN, ay: 0, bx: PADDLE_MARGIN + H * Math.sqrt(3) / 2, by: H / 2 },
-    { wall: 2, ax: PADDLE_MARGIN, ay: H, bx: PADDLE_MARGIN + H * Math.sqrt(3) / 2, by: H / 2 },
+    { wall: 0, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, by: H - PADDLE_MARGIN },
+    { wall: 1, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
+    { wall: 2, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
   ],
-  // Square (task 91): a true square — all four sides equal. The canvas is
-  // wider than it is tall, so the side length is the play area's short
-  // dimension and the square is centered horizontally. Wall ids 0..3 =
+  // Square (task 91): a true square — all four sides equal (side =
+  // EQUAL_SIDE), centered on the ball's spawn point. Wall ids 0..3 =
   // left/top/right/bottom so the classic left/right paddles stay on 0/1.
   square: [
-    { wall: 0, ax: W / 2 - (H - 2 * PADDLE_MARGIN) / 2, ay: PADDLE_MARGIN, bx: W / 2 - (H - 2 * PADDLE_MARGIN) / 2, by: H - PADDLE_MARGIN },
-    { wall: 1, ax: W / 2 - (H - 2 * PADDLE_MARGIN) / 2, ay: PADDLE_MARGIN, bx: W / 2 + (H - 2 * PADDLE_MARGIN) / 2, by: PADDLE_MARGIN },
-    { wall: 2, ax: W / 2 + (H - 2 * PADDLE_MARGIN) / 2, ay: PADDLE_MARGIN, bx: W / 2 + (H - 2 * PADDLE_MARGIN) / 2, by: H - PADDLE_MARGIN },
-    { wall: 3, ax: W / 2 - (H - 2 * PADDLE_MARGIN) / 2, ay: H - PADDLE_MARGIN, bx: W / 2 + (H - 2 * PADDLE_MARGIN) / 2, by: H - PADDLE_MARGIN },
+    { wall: 0, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
+    { wall: 1, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: PADDLE_MARGIN },
+    { wall: 2, ax: W / 2 + EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
+    { wall: 3, ax: W / 2 - EQUAL_SIDE / 2, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
   ],
 };
 

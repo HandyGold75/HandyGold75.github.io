@@ -404,6 +404,9 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("3-pad: triangle field, three walls", api.walls().length === 3);
   // Task 91: all three sides equal (a true equilateral triangle).
   check("3-pad: equilateral — all three sides equal", (() => { const l = api.walls().map((w) => Math.hypot(w.bx - w.ax, w.by - w.ay)); return Math.max(...l) - Math.min(...l) < 0.01; })());
+  // Task 92: the field is centered on the ball's spawn point (400, 250), so the
+  // walls go around the center evenly — the triangle's centroid is the spawn.
+  check("3-pad: centroid is the ball's spawn point (400, 250)", (() => { const ws = api.walls(); const cx = ws.reduce((s, w) => s + (w.ax + w.bx) / 2, 0) / ws.length; const cy = ws.reduce((s, w) => s + (w.ay + w.by) / 2, 0) / ws.length; return Math.abs(cx - 400) < 0.01 && Math.abs(cy - 250) < 0.01; })());
   check("3-pad: one human + two CPUs", humanCount() === 1 && cpuCount() === 2);
   check("3-pad: scoreboard three blocks (You / CPU / CPU 2)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2");
 
@@ -413,6 +416,8 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // Task 91: all four sides equal and the diagonals equal — a true square,
   // not just an equal-sided rhombus.
   check("4-pad: square — all four sides equal", (() => { const l = api.walls().map((w) => Math.hypot(w.bx - w.ax, w.by - w.ay)); return Math.max(...l) - Math.min(...l) < 0.01; })());
+  // Task 92: the square is centered on the ball's spawn point (400, 250).
+  check("4-pad: centroid is the ball's spawn point (400, 250)", (() => { const ws = api.walls(); const cx = ws.reduce((s, w) => s + (w.ax + w.bx) / 2, 0) / ws.length; const cy = ws.reduce((s, w) => s + (w.ay + w.by) / 2, 0) / ws.length; return Math.abs(cx - 400) < 0.01 && Math.abs(cy - 250) < 0.01; })());
   check("4-pad: square — diagonals equal (right angles)", (() => { const ws = api.walls(); const mid = (w) => [(w.ax + w.bx) / 2, (w.ay + w.by) / 2]; const m0 = mid(ws[0]), m2 = mid(ws[2]), m1 = mid(ws[1]), m3 = mid(ws[3]); return Math.abs(Math.hypot(m2[0] - m0[0], m2[1] - m0[1]) - Math.hypot(m3[0] - m1[0], m3[1] - m1[1])) < 0.01; })());
   check("4-pad: one human + three CPUs", humanCount() === 1 && cpuCount() === 3);
   check("4-pad: scoreboard four blocks (You / CPU / CPU 2 / CPU 3)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2" && label("score-label-3") === "CPU 3");
