@@ -804,15 +804,9 @@ function pointScored(winnerWall) {
     ball.vx = 0;
     ball.vy = 0;
     ball.spin = 0;
-    const coop = isCoopMode();
-    if (winner === 0 && !coop) recordWin(); // coop matches don't count as wins for cosmetics
-    let extra = "";
-    if (recentUnlocks.length) {
-      extra = "<br>\u2728 New item unlocked: " + recentUnlocks.splice(0).map((i) => i.name).join(", ");
-    }
     showOverlay(
       winTitle(winner),
-      `Final score ${state.scores[0]} – ${state.scores[1]}${extra}`,
+      `Final score ${state.scores[0]} – ${state.scores[1]}`,
       "Play again"
     );
   } else {
@@ -1098,286 +1092,18 @@ function applyTheme(name) {
   rootStyle.setProperty("--overlay", t.overlay);
 }
 
-// ---------- Cosmetics ----------
-// Unlockable appearances. Earning an item: total wins, beating a
-// difficulty, or playing in game time (tracked between points). Items are
-// saved in localStorage and can be selected in the toolbar.
-const PADDLE_SKINS = {
-  classic: { label: "Classic", color: "#bbbbff", glow: "rgba(187, 187, 255, 0.30)" },
-  neon: { label: "Neon", color: "#37ff8b", glow: "rgba(55, 255, 139, 0.45)" },
-  ember: { label: "Ember", color: "#ff7a3c", glow: "rgba(255, 122, 60, 0.45)" },
-  gold: { label: "Gold", color: "#ffd166", glow: "rgba(255, 209, 102, 0.50)" },
-  violet: { label: "Violet", color: "#b18cff", glow: "rgba(177, 140, 255, 0.45)" },
-  rose: { label: "Rose", color: "#ff5d8f", glow: "rgba(255, 93, 143, 0.45)" },
-};
-const FIELD_SKINS = {
-  classic: { label: "Classic", bg: "#111111", net: "rgba(136, 136, 187, 0.35)" },
-  ember: { label: "Ember", bg: "#1a0f0a", net: "rgba(255, 150, 90, 0.30)" },
-  ocean: { label: "Ocean", bg: "#08131a", net: "rgba(90, 200, 235, 0.30)" },
-  forest: { label: "Forest", bg: "#0a1410", net: "rgba(120, 220, 160, 0.30)" },
-  royal: { label: "Royal", bg: "#0e0d1a", net: "rgba(177, 140, 255, 0.35)" },
-  sand: { label: "Sand", bg: "#1a1610", net: "rgba(232, 205, 148, 0.30)" },
-};
-
-const progress = {
-  wins: 0,
-  bestDifficulty: -1, // index in DIFFICULTY_ORDER of hardest difficulty ever beaten
-  playFrames: 0,
-};
-const unlockValue = (key, value) => {
-  if (key === "playFrames") return `${Math.ceil(value / 60)} minutes`;
-  if (key === "bestDifficulty") return `beat ${DIFFICULTY_NAMES[DIFFICULTY_ORDER[value]]}`;
-  if (key === "wins") return value === 1 ? "1 win" : `${value} wins`;
-  return `${value} ${key}`;
-};
-
-const COSMETICS = {
-  paddle: [
-    { id: "classic", kind: "paddle", name: "Classic Paddle", desc: "The original look.", unlock: { key: null, value: 0 } },
-    { id: "neon", kind: "paddle", name: "Neon Paddle", desc: "Glowing green blade.", unlock: { key: "wins", value: 3 } },
-    { id: "ember", kind: "paddle", name: "Ember Paddle", desc: "Hot, like a lit fuse.", unlock: { key: "bestDifficulty", value: 2 } },
-    { id: "violet", kind: "paddle", name: "Violet Paddle", desc: "A splash of royal purple.", unlock: { key: "playFrames", value: 600 } },
-    { id: "gold", kind: "paddle", name: "Golden Paddle", desc: "Shines under any light.", unlock: { key: "wins", value: 10 } },
-    { id: "rose", kind: "paddle", name: "Rose Paddle", desc: "Blush pink, hard to miss.", unlock: { key: "bestDifficulty", value: 3 } },
-  ],
-  field: [
-    { id: "classic", kind: "field", name: "Classic Field", desc: "Simple and clean.", unlock: { key: null, value: 0 } },
-    { id: "ember", kind: "field", name: "Ember Field", desc: "Warm amber shadows.", unlock: { key: "wins", value: 5 } },
-    { id: "ocean", kind: "field", name: "Ocean Field", desc: "Deep underwater tones.", unlock: { key: "bestDifficulty", value: 1 } },
-    { id: "forest", kind: "field", name: "Forest Field", desc: "Dark greens and moss.", unlock: { key: "playFrames", value: 1800 } },
-    { id: "royal", kind: "field", name: "Royal Field", desc: "Regal midnight purple.", unlock: { key: "bestDifficulty", value: 2 } },
-    { id: "sand", kind: "field", name: "Sand Field", desc: "Desert warm neutrals.", unlock: { key: "playFrames", value: 5400 } },
-  ],
-};
-
-let cosmetics = { unlocked: { paddle: ["classic"], field: ["classic"] }, selected: { paddle: "classic", field: "classic" } };
-let paddleSkinSelect, fieldSelect; // cosmetic skin selects (paddleSelect above is the paddle-COUNT select, task 82)
-let populateCosmeticSelects = () => {};
-let unlockToastEl = null;
-let unlockToastTimer = null;
-const recentUnlocks = []; // items unlocked during the current game over, merged into that overlay
-const selectedPaddleSkin = () => PADDLE_SKINS[cosmetics.selected.paddle] || PADDLE_SKINS.classic;
-const selectedFieldSkin = () => FIELD_SKINS[cosmetics.selected.field] || FIELD_SKINS.classic;
-const bestDifficultyName = () =>
-  progress.bestDifficulty >= 0 ? DIFFICULTY_NAMES[DIFFICULTY_ORDER[progress.bestDifficulty]] : "\u2014";
-
-const COSMETICS_KEY = "apong.cosmetics.v1";
-const LEGACY_KEY = "pong.cosmetics.v1"; // pre-rename key (Pong -> APong, task 69)
-
-function loadCosmetics() {
-  try {
-    // One-time migration: progress saved under the old "pong.*" key moves
-    // to the new "apong.*" key (and the old key is cleared once read).
-    let raw = localStorage.getItem(COSMETICS_KEY);
-    let migrated = false;
-    if (raw === null && localStorage.getItem(LEGACY_KEY) !== null) {
-      raw = localStorage.getItem(LEGACY_KEY);
-      migrated = true;
-    }
-    if (migrated) localStorage.removeItem(LEGACY_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return;
-    const saved = parsed.cosmetics && typeof parsed.cosmetics === "object" ? parsed.cosmetics : {};
-    for (const kind of ["paddle", "field"]) {
-      const valid = COSMETICS[kind].map((c) => c.id);
-      if (Array.isArray(saved.unlocked && saved.unlocked[kind])) {
-        cosmetics.unlocked[kind] = saved.unlocked[kind].filter((id) => valid.includes(id));
-        if (cosmetics.unlocked[kind].length === 0) cosmetics.unlocked[kind] = ["classic"];
-      }
-      if (saved.selected && valid.includes(saved.selected[kind])) {
-        cosmetics.selected[kind] = saved.selected[kind];
-      }
-    }
-    const p = parsed.progress;
-    if (p && typeof p === "object") {
-      progress.wins = Number.isFinite(p.wins) ? p.wins : 0;
-      progress.bestDifficulty = Number.isFinite(p.bestDifficulty) ? p.bestDifficulty : -1;
-      progress.playFrames = Number.isFinite(p.playFrames) ? p.playFrames : 0;
-    }
-  } catch {
-    /* storage unavailable or corrupt — start fresh */
-  }
-}
-
-function saveCosmetics() {
-  try {
-    localStorage.setItem(
-      COSMETICS_KEY,
-      JSON.stringify({ cosmetics, progress, v: 1 })
-    );
-  } catch {
-    /* private mode etc. — cosmetics still work for the session */
-  }
-}
-
-function isUnlocked(item) {
-  return item.unlock.key === null ||
-    (cosmetics.unlocked[item.kind] || []).includes(item.id);
-}
-
-function unlockItem(item) {
-  if (isUnlocked(item)) return;
-  cosmetics.unlocked[item.kind].push(item.id);
-  saveCosmetics();
-  populateCosmeticSelects();
-  recentUnlocks.push(item);
-  if (state.mode === STATE.PLAYING || state.mode === STATE.SERVE) {
-    // Mid-rally unlock (e.g. time based): a quick toast, not an overlay.
-    showToast(`New cosmetic unlocked: ${item.name}`);
-  }
-}
-
-function showToast(msg) {
-  if (!unlockToastEl) {
-    unlockToastEl = document.createElement("div");
-    unlockToastEl.className = "unlock-toast";
-    document.body.appendChild(unlockToastEl);
-  }
-  unlockToastEl.textContent = msg;
-  unlockToastEl.classList.add("show");
-  clearTimeout(unlockToastTimer);
-  unlockToastTimer = setTimeout(() => unlockToastEl.classList.remove("show"), 3000);
-}
-
-function recordWin() {
-  progress.wins += 1;
-  const cpu = slots.find((p) => p.kind === "cpu");
-  if (cpu) {
-    const diffIdx = DIFFICULTY_ORDER.indexOf(cpu.preset);
-    if (diffIdx > progress.bestDifficulty) progress.bestDifficulty = diffIdx;
-  }
-  checkUnlocks();
-  saveCosmetics();
-}
-
-function checkUnlocks() {
-  for (const kind of ["paddle", "field"]) {
-    for (const item of COSMETICS[kind]) {
-      if (item.unlock.key === null) continue;
-      const cur = progress[item.unlock.key];
-      if (cur >= item.unlock.value) unlockItem(item);
-    }
-  }
-}
-
-function fmtPlayTime(frames) {
-  const s = Math.floor(frames / 60);
-  const m = Math.floor(s / 60);
-  return `${m}:${String(s % 60).padStart(2, "0")}`;
-}
-
-function buildCosmeticsUI() {
-  const toolbar = document.querySelector(".toolbar");
-  if (!toolbar) return;
-  const label = document.createElement("label");
-  label.className = "select-label";
-  label.setAttribute("for", "paddle-skin");
-  label.textContent = "Paddle";
-  paddleSkinSelect = document.createElement("select");
-  paddleSkinSelect.id = "paddle-skin";
-  paddleSkinSelect.className = "toolbar-select";
-  const fieldLabel = document.createElement("label");
-  fieldLabel.className = "select-label";
-  fieldLabel.setAttribute("for", "field-skin");
-  fieldLabel.textContent = "Field";
-  fieldSelect = document.createElement("select");
-  fieldSelect.id = "field-skin";
-  fieldSelect.className = "toolbar-select";
-  const moreBtn = document.createElement("button");
-  moreBtn.className = "btn more-btn";
-  moreBtn.textContent = "More";
-  moreBtn.title = "Cosmetics & progress";
-  toolbar.appendChild(label);
-  toolbar.appendChild(paddleSkinSelect);
-  toolbar.appendChild(fieldLabel);
-  toolbar.appendChild(fieldSelect);
-  toolbar.appendChild(moreBtn);
-
-  moreBtn.addEventListener("click", () => showCosmeticsOverlay());
-
-  const renderSelect = (sel, kind) => {
-    sel.textContent = "";
-    for (const item of COSMETICS[kind]) {
-      const opt = document.createElement("option");
-      opt.value = item.id;
-      const locked = !isUnlocked(item);
-      opt.textContent = locked ? `\u{1F512} ${item.name}` : item.name;
-      opt.disabled = locked;
-      if (cosmetics.selected[kind] === item.id) opt.selected = true;
-      sel.appendChild(opt);
-    }
-  };
-
-  paddleSkinSelect.addEventListener("change", () => {
-    cosmetics.selected.paddle = paddleSkinSelect.value;
-    saveCosmetics();
-    paddleSkinSelect.blur(); // keep arrow keys free for the paddles
-  });
-  fieldSelect.addEventListener("change", () => {
-    cosmetics.selected.field = fieldSelect.value;
-    saveCosmetics();
-    fieldSelect.blur();
-  });
-  populateCosmeticSelects = () => {
-    renderSelect(paddleSkinSelect, "paddle");
-    renderSelect(fieldSelect, "field");
-  };
-  populateCosmeticSelects();
-}
-
-function showCosmeticsOverlay() {
-  // Pause the match while the overlay is open, resume on close.
-  const wasActive = state.mode === STATE.PLAYING || state.mode === STATE.SERVE;
-  if (wasActive) state.mode = STATE.PAUSED;
-
-  const closeBtn = document.createElement("button");
-  closeBtn.className = "btn";
-  closeBtn.textContent = "Close";
-  closeBtn.addEventListener("click", () => {
-    hideOverlay();
-    closeBtn.replaceWith(startBtn);
-    if (wasActive) resumeGame();
-  });
-  const section = (kind) => COSMETICS[kind]
-    .map((item) => {
-      const locked = !isUnlocked(item);
-      const stateText = locked ? `Locked · needs ${unlockValue(item.unlock.key, item.unlock.value)}` : "Unlocked";
-      const selected = cosmetics.selected[kind] === item.id ? " · selected" : "";
-      return `<div class="cosmetic-row ${locked ? "locked" : ""}">
-        <span class="cosmetic-name">${item.name}</span>
-        <span class="cosmetic-state">${stateText}${selected}</span>
-      </div>`;
-    })
-    .join("");
-  const body = [
-    `<div class="progress-box">`,
-    `<div class="progress-row"><span>Wins</span><span>${progress.wins}</span></div>`,
-    `<div class="progress-row"><span>Best difficulty beaten</span><span>${bestDifficultyName()}</span></div>`,
-    `<div class="progress-row"><span>Time played</span><span>${fmtPlayTime(progress.playFrames)}</span></div>`,
-    `</div>`,
-    `<h3 class="cosmetic-heading">Paddles</h3>${section("paddle")}`,
-    `<h3 class="cosmetic-heading">Fields</h3>${section("field")}`,
-    `<p class="cosmetic-hint">Win matches, beat harder difficulties, and keep playing to unlock new looks.</p>`,
-  ].join("");
-  showOverlay("COSMETICS", body, "");
-  startBtn.replaceWith(closeBtn);
-}
-
 // ---------- Render ----------
 function draw() {
   ctx.clearRect(0, 0, W, H);
 
-  const field = selectedFieldSkin();
-
   // Background
-  ctx.fillStyle = field.bg;
+  ctx.fillStyle = "#111111";
   ctx.fillRect(0, 0, W, H);
 
   // Field boundary: stroke the wall segments so the field shape is always
   // visible (the rectangle's sides sit on the canvas edge, but 3/4-paddle
   // fields have slanted walls that would otherwise be invisible).
-  ctx.strokeStyle = field.net;
+  ctx.strokeStyle = "rgba(136, 136, 187, 0.35)";
   ctx.lineWidth = 2;
   ctx.setLineDash([]);
   ctx.beginPath();
@@ -1393,7 +1119,7 @@ function draw() {
   // an axis-aligned rectangle edge (exactly four, left/right/top/bottom).
   const rectField = walls.length === 4 && walls.every((w) => RECT_EDGES[w.edge]);
   if (rectField) {
-    ctx.strokeStyle = field.net;
+    ctx.strokeStyle = "rgba(136, 136, 187, 0.35)";
     ctx.lineWidth = 2;
     ctx.setLineDash([10, 12]);
     ctx.beginPath();
@@ -1417,16 +1143,12 @@ function draw() {
     ctx.fill();
   }
 
-  // Paddles: human paddles use the selected skin (+ glow), CPUs stay classic.
-  // Each paddle is drawn oriented along its wall (translated to its center,
-  // rotated to the wall's along-wall angle). For the left/right rectangle the
-  // rotation is 90deg, which renders the blade exactly as before.
-  const pSkin = selectedPaddleSkin();
+  // Paddles: each is drawn oriented along its wall (translated to its center,
+  // rotated to the wall's along-wall angle). For the left/right rectangle that
+  // is 90deg, which renders the blade exactly as before.
+  // All paddles share the single classic color (the cosmetic skins are gone).
+  ctx.fillStyle = "#bbbbff";
   for (const p of slots) {
-    const skin = p.kind === "human" ? pSkin : PADDLE_SKINS.classic;
-    ctx.shadowColor = skin.glow;
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = skin.color;
     ctx.save();
     ctx.translate(p.cx, p.cy);
     ctx.rotate(p.angle);
@@ -1454,21 +1176,11 @@ function draw() {
 
 // ---------- Main loop ----------
 let lastTime = performance.now();
-let lastProgressCheck = 0;
 
 function frame(now) {
   // Normalize delta time to 60fps frame units.
   const dt = Math.min(2.5, (now - lastTime) / (1000 / 60));
   lastTime = now;
-
-  // Track play time only while a point is actually in play.
-  if (state.mode === STATE.PLAYING) {
-    progress.playFrames += dt;
-    if (now - lastProgressCheck > 600) {
-      lastProgressCheck = now;
-      checkUnlocks();
-    }
-  }
 
   if (state.mode === STATE.SERVE) {
     updateSlots(dt);
@@ -1509,9 +1221,6 @@ themeSelect.addEventListener("change", () => {
 applyMode("medium");
 applyTheme("gold");
 
-loadCosmetics();
-buildCosmeticsUI();
-
 resetGame();
 requestAnimationFrame(frame);
 
@@ -1522,7 +1231,6 @@ requestAnimationFrame(frame);
 window.__apong = {
   state: state,
   ball: ball,
-  progress: progress,
   slots: () => slots,
   walls: () => walls,
   setWalls: (defs) => {

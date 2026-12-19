@@ -63,6 +63,7 @@ const document = {
   body: { appendChild() {} },
   documentElement: { style: { setProperty() {} } }
 };
+let rafCb = null; // captured by the game's requestAnimationFrame; frameStep drives it
 const window = {
   addEventListener(t, f) {
     if (t === "keydown") keydownHandlers.push(f);
@@ -70,28 +71,15 @@ const window = {
   },
   requestAnimationFrame: (cb) => { rafCb = cb; return 1; }
 };
-let rafCb = null;
 let virtualNow = 0;
 const performance = { now: () => virtualNow };
-const localStorage = {
-  _d: {},
-  getItem(k) { return Object.prototype.hasOwnProperty.call(this._d, k) ? this._d[k] : null; },
-  setItem(k, v) { this._d[k] = String(v); },
-  removeItem(k) { delete this._d[k]; }
-};
-
 // ---- load the real game file ----
 const gameDir = __dirname;
 const src = fs.readFileSync(path.join(gameDir, "game.js"), "utf8");
-// Record every registered rAF callback so an extra game instance (the
-// migration test below) can never hijack the one the suite drives.
-const rafCbs = [];
-window.requestAnimationFrame = (cb) => { rafCbs.push(cb); rafCb = cb; return 1; };
-const fn = new Function("window", "document", "performance", "localStorage", "requestAnimationFrame",
+const fn = new Function("window", "document", "performance", "requestAnimationFrame",
   src + "\n;return window.__apong;");
-const api = fn(window, document, performance, localStorage, window.requestAnimationFrame);
+const api = fn(window, document, performance, window.requestAnimationFrame);
 if (!api) { console.log("FAIL: dev hook missing"); process.exit(1); }
-const firstFrame = rafCbs[0]; // the first (only) game instance's frame loop
 
 // ---- drive the real rAF loop (deterministic 1-frame steps) ----
 function frameStep() {
@@ -153,34 +141,6 @@ const reflected = (vx, vy, w) => {
 const pOff = (p) => (p.ref) ? ((p.cx - p.ref.ax) * p.ref.dx + (p.cy - p.ref.ay) * p.ref.dy) : p.off;
 
 console.log("== APong deterministic tests (real game.js) ==");
-
-// --- 0: one-time migration of the pre-rename localStorage key (task 69) ---
-{
-  // A second, isolated instance of the real game (fresh closures over the
-  // shared DOM stubs) with a legacy-profile localStorage. Its module init
-  // calls loadCosmetics() on its own, so the migration must already have
-  // happened by the time its code finishes.
-  const migFn = new Function("window", "document", "performance", "localStorage", "requestAnimationFrame",
-    src + "\n;return { progress, saveCosmetics };" );
-  // Seed a legacy profile (pre-rename key only) into the shared stub, then
-  // load the real game file as a fresh instance: its init runs loadCosmetics()
-  // and must adopt + clear the old key.
-  localStorage._d = { "pong.cosmetics.v1": JSON.stringify({ cosmetics: { unlocked: { paddle: ["classic", "neon"], field: ["classic"] }, selected: { paddle: "classic", field: "classic" } }, progress: { wins: 3, bestDifficulty: 1, playFrames: 1200 }, v: 1 }) };
-  const migFirstLen = rafCbs.length;
-  const mig = migFn(window, document, performance, localStorage, window.requestAnimationFrame);
-  rafCb = firstFrame; // the main suite drives the FIRST instance's loop, not this one
-  check("migration: legacy pong.cosmetics.v1 is adopted (wins restored)", mig.progress.wins === 3);
-  check("migration: legacy key cleared", localStorage.getItem("pong.cosmetics.v1") === null);
-  mig.saveCosmetics(); // any save from now on must use the new key
-  check("migration: progress re-saved under apong.cosmetics.v1", (() => {
-    const after = JSON.parse(localStorage.getItem("apong.cosmetics.v1") || "null");
-    return !!after && after.progress.wins === 3 && after.cosmetics.unlocked.paddle.includes("neon");
-  })());
-  // The migration instance must not have run a single frame (no side effects
-  // on the shared scoreboards). It registered exactly one rAF callback (its
-  // own loop), and that callback has never been pumped by the suite.
-  check("migration: isolated instance registered exactly one rAF callback (its own loop)", rafCbs.length === migFirstLen + 1);
-}
 
 // --- 1: default mode builds the expected two-slot shape ---
 check("default mode is 'Easy' (medium)", sl().length === 2);
