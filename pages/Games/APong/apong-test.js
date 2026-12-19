@@ -611,5 +611,95 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("controls hint names the human paddle's keys", label("controls-hint").includes("W/S") && label("controls-hint").includes("Space"));
 }
 
+// --- 14: task 84 — hard (expert) CPU strategies: edge bounce & flick ---
+// The expert brain ("Hard") picks, per incoming ball, one of: a plain
+// return, an edge bounce (park so the ball lands on the paddle's end) or a
+// flick (a moving paddle at contact punches spin into the return).
+{
+  api.setMode("expert");
+  const cpu = sl()[1];
+
+  // The roll happens in paddleHit: after a human hit the expert CPU's
+  // strategy is either null (plain) or { type: "edge"|"flick", side: 1|-1 }.
+  const shapes = [];
+  for (let i = 0; i < 60; i++) {
+    st().mode = "playing";
+    st().scores = [0, 0];
+    api.ball.x = 30; api.ball.y = 250; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0; // left -> hits human
+    setY(sl()[0], 250); // human paddle right in front of the ball -> hit this frame
+    cpu.reactTimer = 0; cpu.strategy = null;
+    pump(1);
+    const s = cpu.strategy;
+    shapes.push(!s ? "plain" : s.type + (s.side < 0 ? "-" : "+"));
+  }
+  const counts = {};
+  for (const s of shapes) counts[s] = (counts[s] || 0) + 1;
+  check("expert CPU: every hit re-rolls a valid strategy (plain/edge±/flick±)",
+    shapes.every((s) => /^(plain|edge[+-]|flick[+-])$/.test(s)));
+  check("expert CPU: plain returns still common", (counts.plain || 0) >= 5);
+  check("expert CPU: edge bounces rolled", (counts["edge+"] || 0) + (counts["edge-"] || 0) >= 5);
+  check("expert CPU: flicks rolled", (counts["flick+"] || 0) + (counts["flick-"] || 0) >= 5);
+
+  // The Easy (medium) brain has no strategyChance: its CPU never gets a plan.
+  api.setMode("medium");
+  const cpuE = sl()[1];
+  for (let i = 0; i < 10; i++) {
+    st().mode = "playing";
+    st().scores = [0, 0];
+    api.ball.x = 30; api.ball.y = 250; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0;
+    setY(sl()[0], 250);
+    cpuE.reactTimer = 0; cpuE.strategy = null;
+    pump(1);
+  }
+  check("Easy (medium) CPU never gets a strategy (no strategyChance)", cpuE.strategy === null);
+
+  // Aiming is verified by committing a strategy directly and watching the CPU
+  // settle onto its target (the ball is parked far away, so it never reaches
+  // the paddle during the settle). The ball crosses wall 1 (right, x=782) at
+  // y=250 (straight shot); the edge point for side +1 is 250 + 45 = 295.
+  api.setMode("expert");
+  const cpuH = sl()[1];
+  st().mode = "playing";
+  st().scores = [0, 0];
+  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
+  cpuH.reactTimer = 0; cpuH.error = 0;
+  cpuH.strategy = { type: "edge", side: 1 };
+  cpuH.off = 285; // 10 short of the edge point: it settles onto it
+  pump(12);
+  check("edge strategy: CPU parks at the edge point (off ≈ 295)", Math.abs(cpuH.off - 295) < 5);
+
+  // Flick: the paddle leads the edge point by up to 30 (the overshoot cap) in
+  // its travel direction, so it settles 30 higher (off ≈ 325) than the edge
+  // commit (295) — the ball is still ~60 frames away, so no contact yet.
+  st().mode = "playing";
+  st().scores = [0, 0];
+  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
+  cpuH.reactTimer = 0; cpuH.error = 0;
+  cpuH.strategy = { type: "flick", side: 1 };
+  cpuH.off = 315; // 10 short of the led point: it settles onto it
+  pump(12);
+  check("flick strategy: CPU leads the edge point (settles ≈ 325, not 295)",
+    Math.abs(cpuH.off - 325) < 5);
+
+  // An edge commit actually produces an edge return: the ball is straight for
+  // the wall (y=250); the edge point (295, side +1) is where the paddle parks;
+  // the ball's contact offset is s = 250 - 295 = -45 (paddle at its end) ->
+  // the return deflection is (45/53)·50° ≈ 42.4°, far steeper than a central
+  // hit (which would return near 0°).
+  api.setMode("expert");
+  const cpuX = sl()[1];
+  st().mode = "playing";
+  st().scores = [0, 0];
+  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
+  cpuX.reactTimer = 0; cpuX.error = 0;
+  cpuX.strategy = { type: "edge", side: 1 };
+  cpuX.off = 295; // already parked at the edge point
+  pump(80); // ball flies to wall 1, hits the paddle edge, returns
+  const want = Math.sin((45 / 53) * (50 * Math.PI) / 180);
+  check("edge strategy: the edge return is steeply deflected (≈42°, vs ≈0° for a center hit)",
+    st().mode === "playing" && api.ball.vx < 0 &&
+    Math.abs(Math.abs(api.ball.vy) / Math.hypot(api.ball.vx, api.ball.vy) - want) < 0.02);
+}
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

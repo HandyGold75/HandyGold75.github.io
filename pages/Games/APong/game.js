@@ -79,10 +79,14 @@ const SCHEMES = {
 // ballSpeed: base speed for serves against this brain
 // ramp / speedCap: how much the CPU speeds up during long rallies
 // returnToCenter: does the CPU drift back to center while the ball moves away
+// strategyChance: the chance (per incoming ball, re-rolled on every hit) that
+// the CPU plays a special return instead of a plain one — "edge" = let the
+// ball land on the paddle's edge, "flick" = move just before the hit to punch
+// spin into it (task 84). The hard/expert brain rolls both.
 const DIFFICULTIES = {
   medium: { cpuSpeed: 3.4, reactFrames: 24, aimError: 0.25, ballSpeed: 5.5, ramp: 0.1, speedCap: 4.2, returnToCenter: false },
   hard: { cpuSpeed: 4.4, reactFrames: 12, aimError: 0.12, ballSpeed: 6.5, ramp: 0.15, speedCap: 5.2, returnToCenter: true },
-  expert: { cpuSpeed: 7.5, reactFrames: 3, aimError: 0.03, ballSpeed: 7.5, ramp: 0.2, speedCap: 7.5, returnToCenter: true },
+  expert: { cpuSpeed: 7.5, reactFrames: 3, aimError: 0.03, ballSpeed: 7.5, ramp: 0.2, speedCap: 7.5, returnToCenter: true, strategyChance: 0.45 },
   // "human" is local two-player ("VS"): the right paddle is driven by a
   // second human, so the CPU fields are unused — only ballSpeed (serve
   // speed) matters.
@@ -187,6 +191,9 @@ function makePaddle(wall) {
     cpuSpeed: 0,
     reactTimer: 0, // frames left until this CPU reacts to the last hit
     error: 0, // aim offset for the current rally (fraction of paddle height)
+    // per-point plan for the next incoming ball (task 84): { type: "edge" | "flick", side: 1 | -1 }
+    // or null for a plain return. Re-rolled on every opponent hit (paddleHit).
+    strategy: null,
   };
 }
 
@@ -213,6 +220,7 @@ function buildSlots() {
       p.cpuSpeed = DIFFICULTIES[p.preset].cpuSpeed;
       p.reactTimer = 0;
       p.error = 0;
+      p.strategy = null;
     }
     return p;
   });
@@ -902,11 +910,44 @@ function updateCpuPaddle(p, dt) {
   // Presets with returnToCenter: true ("Medium"/"Hard"): track the ball when
   // it's coming, otherwise drift back to its wall's midpoint.
   let target = paddleWallHome(p);
+  let maxStep = p.cpuSpeed * dt;
   if (incoming) {
-    target = ballOffOnWall(p) + p.error * PADDLE_H;
+    // A plain return aims at the projected contact point plus the per-rally
+    // aim error. A strategy (task 84) retargets for a special return, both of
+    // which park the paddle offset from the projected landing spot so the
+    // ball lands on the paddle's edge (contact |s| ≈ PADDLE_H/2, the max
+    // deflection) — "edge" parks there and holds; "flick" keeps moving at
+    // contact so the paddle-momentum punch adds spin on top of the deflection.
+    const half = PADDLE_H / 2;
+    const lo = half, hi = w ? w.len - half : H - half;
+    const park = (v) => Math.max(lo, Math.min(hi, v));
+    if (p.strategy) {
+      // Where the ball will cross this wall (along-wall scalar).
+      // Frames until the ball crosses this wall's line (d0 is the signed
+      // distance, negative inside; incoming guarantees v.n > 0, so the ratio is
+      // positive). hitOff = where it lands, as the along-wall scalar.
+      const d0 = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny;
+      const hitT = w ? Math.max(0, d0 / (-(ball.vx * w.nx + ball.vy * w.ny))) : 0;
+      // The ball's position when it crosses the wall, projected onto the wall's
+      // along-wall axis (its a-point is the origin of the along-wall scalar).
+      const hitX = ball.x + ball.vx * hitT;
+      const hitY = ball.y + ball.vy * hitT;
+      const hitOff = w ? (hitX - w.ax) * w.dx + (hitY - w.ay) * w.dy : ball.y;
+      const edgePoint = hitOff + p.strategy.side * half;
+      if (p.strategy.type === "flick") {
+        // Lead the edge point by as much as the paddle can travel before the
+        // ball arrives (capped): the paddle is still moving on contact, so the
+        // paddle-momentum punch adds spin to the already-deflected return.
+        const flickSpeed = p.cpuSpeed * 1.7;
+        const overshoot = Math.min(Math.max(0, hitT * flickSpeed - Math.abs(edgePoint - p.off)), 30);
+        target = park(edgePoint + p.strategy.side * overshoot);
+        maxStep = flickSpeed * dt;
+      } else {
+        target = park(edgePoint); // edge bounce: hold the paddle on the edge point
+      }
+    }
   }
   const diff = target - p.off;
-  const maxStep = p.cpuSpeed * dt;
   if (Math.abs(diff) > 4) {
     const step = Math.max(-maxStep, Math.min(maxStep, diff * 0.15 * dt + Math.sign(diff) * 0.4 * dt));
     p.off += Math.max(-maxStep, Math.min(maxStep, step));
@@ -956,6 +997,20 @@ function paddleHit(p) {
     ball.spin *= 0.5;
   }
   state.rally++;
+
+  // Task 84: the next incoming ball gets a fresh plan for every CPU — usually
+  // a plain return, sometimes an edge bounce or a flick (random edge side), so
+  // a hard CPU randomly rotates between the three returns. Works in 3/4-pad
+  // modes too (any hit re-rolls the CPUs).
+  for (const c of slots) {
+    if (c.kind !== "cpu") continue;
+    const preset = DIFFICULTIES[c.preset];
+    if (!preset.strategyChance) continue;
+    const r = Math.random();
+    if (r < preset.strategyChance * 0.5) c.strategy = { type: "edge", side: Math.random() < 0.5 ? 1 : -1 };
+    else if (r < preset.strategyChance) c.strategy = { type: "flick", side: Math.random() < 0.5 ? 1 : -1 };
+    else c.strategy = null;
+  }
 
   if (p.kind === "human") {
     // Every CPU needs a moment before it starts tracking this return, and

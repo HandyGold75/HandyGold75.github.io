@@ -106,6 +106,7 @@ Every CPU paddle runs the same wall-aware brain (`updateCpuPaddle`) with its pre
 - **Per-rally aim error** — each CPU's `error` is a random offset in paddle-height fractions, re-rolled on every human hit.
 - **Step motion** — proportional step (`diff × 0.15`) plus a minimum creep, capped at the paddle's `cpuSpeed` px/frame.
 - **Rally ramp** — every 6th human hit, each CPU's speed grows by its preset's `ramp`, capped at `speedCap`, to keep long rallies tense.
+- **Hard-mode strategies (task 84)** — the `expert` preset (shown as "Hard") additionally carries `strategyChance` (0.45): after *every* hit (in `paddleHit`), each CPU rolls its plan for the next incoming ball — usually a **plain return**, sometimes an **edge bounce** or a **flick**, each on a random edge side (`{ type, side }` stored on the paddle as `p.strategy`; presets without `strategyChance` never roll, so Easy/Medium/VS are unaffected). While the ball is incoming the brain projects where it will cross the wall (along-wall scalar), then: *edge* parks the paddle on the landing spot offset by ±PADDLE_H/2 so the ball hits the paddle's **edge** (a steep ~42–50° return); *flick* leads that edge point by up to 30px in the travel direction so the paddle is **still moving at contact** — the paddle-momentum punch then adds spin on top of the deflection. `apong-test.js` §14 exercises the re-roll, both aims and the steep edge return.
 
 ## 4. Mode selector (`#difficulty`) + paddle-count selector (`#paddles`)
 
@@ -176,7 +177,7 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 - Constants at the top of `game.js`: `PADDLE_W` (12), `PADDLE_H` (90), `PADDLE_MARGIN` (18), `BALL_R` (8), `WIN_SCORE` (7), `PADDLE_SPEED` (7.5), `ball.speedUp` (0.22), `ball.maxSpeed` (12.5).
 - `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay).
 - `SCHEMES` table (control schemes: key mappings + CPU brains) and `MODES` table (modes = lists of `{schemes, wall}` slots).
-- `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter`).
+- `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter` and `strategyChance` — the hard/expert strategy roll, task 84).
 - `THEMES` table (palette colors).
 - `PADDLE_SKINS` / `FIELD_SKINS` / `COSMETICS` tables (cosmetic colors + unlock thresholds).
 
@@ -184,6 +185,6 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/APong/APong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: the localStorage key migration, mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof). Keep it passing when changing game logic.
+- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: the localStorage key migration, mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 
