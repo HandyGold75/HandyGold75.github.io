@@ -415,7 +415,9 @@
     if (recalced) {
       // refreshed exactly when the measurement window recalculates them
       el.statLength.textContent = p.tail.length + 1; // length = tail + head (task 88)
-      el.statSize.textContent = GRID_W + "x" + GRID_H;
+      // the actual field size: the playable area inside the 1-cell border
+      // (a field setting of 20 snaps to a 20x10 grid, whose field is 18x8)
+      el.statSize.textContent = (GRID_W - 2) + "x" + (GRID_H - 2);
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
       el.statTps.classList[tpsShown < tpsWarnBelow() ? "add" : "remove"]("tps-warn"); // red when lagging (task 72)

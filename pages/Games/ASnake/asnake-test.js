@@ -357,5 +357,19 @@ st = api.state();
 check("game over reached (length test)", st.phase === "over");
 check("game-over screen shows the length (tail + 1 = 4)", els["overlay-text"].innerHTML.indexOf("Length 4") === 0);
 
+// --- 15: the Size stat shows the actual playable area, not the requested
+// field (the 1-cell border is excluded; task 89) ---
+const sizeField = els["set-field"];
+sizeField.value = "20";
+sizeField.listeners["change"].forEach(f => f.call(sizeField));
+api.start();
+pump(400);                                    // at least one stat window recalculation
+check("field 20 displays the actual size 18x8", els["stat-size"].textContent === "18x8");
+sizeField.value = "80";
+sizeField.listeners["change"].forEach(f => f.call(sizeField));
+api.start();
+pump(400);
+check("field 80 displays the actual size 78x38", els["stat-size"].textContent === "78x38");
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);
