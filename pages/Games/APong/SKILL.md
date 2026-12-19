@@ -82,7 +82,7 @@ The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`; co
 | Serve countdown | `prepareServe()` sets `state.serveTimer = 55` (~0.9 s); ball blinks in the center, then `launchBall()` fires it at a random angle in ±54° | `prepareServe`, `launchBall` |
 | Scoring | First to `WIN_SCORE` (7) wins; the loser serves the next point (`state.serveTo`) | `pointScored` |
 | Paddle returns | Contact point on the paddle maps to a return angle of up to ±50°; ball speed gains `speedUp` (0.22) per hit, capped at `maxSpeed` (12.5) | `paddleHit` |
-| Paddle momentum | A moving paddle adds up to `MOMENTUM.maxPunch` (2.6) to the ball's `vy` (`paddleDeltaAtHit` × `transfer` 0.22); total speed is re-clamped to `maxSpeed` so extreme/flicking velocities can't be abused. A small `ball.spin` (punch × 0.05, decaying `0.96`/frame) makes the ball curve slightly in flight, cleared on every hit and serve | `paddleHit`, `updateBall` |
+| Paddle momentum | A moving paddle adds up to `MOMENTUM.maxPunch` (2.6) to the ball's `vy` (`paddleDeltaAtHit` × `transfer` 0.22); total speed is re-clamped to `maxSpeed` so extreme/flicking velocities can't be abused. A small `ball.spin` (punch × `MOMENTUM.spinFactor` 0.06, decaying × `MOMENTUM.decay` 0.98 per frame — a bit stronger and ~2× longer-lasting than the original 0.05/0.96, task 87) makes the ball curve in flight, cleared on every hit and serve | `paddleHit`, `updateBall` |
 | Wall bounces | Driven by the `walls` registry: an attached-paddle (active) wall is handled by its paddle; a wall with nothing attached reflects off its full face (top/bottom today) so the ball never escapes | `updateBall`, `paddleCollision`, `stationaryBounce` |
 | Game over | Overlay with final score; Space or “Play again” starts a new match | `pointScored`, `startGame` |
 | Pause/resume | Space toggles pause mid-rally or mid-serve; resume restores the correct state | `togglePauseOrStart`, `resumeGame` |
@@ -175,7 +175,7 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 ## 9. Tunables (change here, not in logic)
 
 - Constants at the top of `game.js`: `PADDLE_W` (12), `PADDLE_H` (90), `PADDLE_MARGIN` (18), `BALL_R` (8), `WIN_SCORE` (7), `PADDLE_SPEED` (7.5), `ball.speedUp` (0.22), `ball.maxSpeed` (12.5).
-- `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay).
+- `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay — the curve: task 87 set `spinFactor` 0.06 and `decay` 0.98).
 - `SCHEMES` table (control schemes: key mappings + CPU brains) and `MODES` table (modes = lists of `{schemes, wall}` slots).
 - `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter` and `strategyChance` — the hard/expert strategy roll, task 84).
 - `THEMES` table (palette colors).
@@ -185,6 +185,6 @@ Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/APong/APong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: the localStorage key migration, mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84). Keep it passing when changing game logic.
+- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: the localStorage key migration, mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84) and the **curve/spin effect** (stronger, longer-lasting decay, task 87). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

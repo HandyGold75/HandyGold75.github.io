@@ -653,8 +653,11 @@ const ball = {
 // transfer: fraction turned into extra ball vy
 // maxPunch: hard cap on that extra vy, so extreme paddle velocities cannot
 //           be abused
-// spinFactor / decay: a small residual spin so the ball curves a bit in flight
-const MOMENTUM = { transfer: 0.22, maxPunch: 2.6, spinFactor: 0.05, decay: 0.96 };
+// spinFactor / decay: a residual spin so the ball curves in flight —
+// a bit stronger and much longer-lasting than the original (task 87): 0.06
+// per unit of punch (was 0.05), decaying 0.98 per frame (was 0.96, half-life
+// ~34 frames) so the curve now survives most of the flight (half-life ~90).
+const MOMENTUM = { transfer: 0.22, maxPunch: 2.6, spinFactor: 0.06, decay: 0.98 };
 
 function paddleDeltaAtHit(p) {
   return p.kind === "human" ? p.off - p.prevOff : p.voff;
@@ -1529,6 +1532,7 @@ window.__apong = {
   },
   modes: MODES,
   schemes: SCHEMES,
+  momentum: MOMENTUM,
   registerMode: (name, def) => { MODES[name] = def; },
   setMode: applyMode,
   computeModeKey: (modeBase, count) => computeModeKey(modeBase, count),

@@ -701,5 +701,38 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
     Math.abs(Math.abs(api.ball.vy) / Math.hypot(api.ball.vx, api.ball.vy) - want) < 0.02);
 }
 
+// --- 15: task 87 — the curve (spin) effect is stronger and lasts longer ---
+// A punch leaves ball.spin (punch × spinFactor) which nudges vy every frame,
+// decaying × decay per frame. Task 87 raised spinFactor 0.05 → 0.06 (stronger
+// curve per punch) and decay 0.96 → 0.97 (the curve survives most of the
+// flight instead of fading in the first third).
+{
+  api.setMode("medium");
+  check("MOMENTUM: spinFactor raised to 0.06 (was 0.05)", api.momentum.spinFactor === 0.06);
+  check("MOMENTUM: decay slowed to 0.98 (was 0.96) so the curve lasts ~2x longer", api.momentum.decay === 0.98);
+
+  // A punch of ~2 leaves spin ≈ 0.12. Give the ball that spin (parked high,
+  // moving slowly right — vx 1.5 keeps it inside the field for the whole ~170-
+  // frame run, bouncing off the stationary top/bottom walls only) and measure
+  // the vy deflection: with the new constants it reaches ≈2.7 in 30 frames
+  // (the old 0.05/0.96 reached only ≈1.8), and the spin is still alive after
+  // 100 frames (the old 0.96 decay had already faded it to zero by ~frame 80).
+  st().mode = "playing";
+  st().scores = [0, 0];
+  api.ball.x = 390; api.ball.y = 60; api.ball.vx = 1.5; api.ball.vy = 0; api.ball.spin = 2 * api.momentum.spinFactor;
+  pump(30);
+  check("curve: a punch spin deflects noticeably (|vy| ≈ 2.7 after 30 frames, old constants ≈ 1.8)",
+    st().mode === "playing" && Math.abs(api.ball.vy) > 2.5);
+  pump(70);
+  check("curve: the spin is still alive after 100 frames (old 0.96 decay had faded it to ~frame 80)",
+    api.ball.spin > 0);
+  check("curve: the ball is still in play during the long curve (no accidental score)",
+    st().mode === "playing");
+  // The spin still fades eventually (it is decaying, not constant).
+  const sAt100 = api.ball.spin;
+  pump(70); // to ~frame 170: 0.98^170 * 0.12 drops below the 0.004 cutoff
+  check("curve: the spin eventually fades to 0 (decay still works)", api.ball.spin === 0 && sAt100 > 0);
+}
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);
