@@ -3,7 +3,9 @@
 // (mode registry, scheme-driven input, ball loop) through the window.__apong
 // dev hook. Proves the paddle count is dynamic: the 3-paddle and 4-paddle
 // modes are registered and played by this harness only — the page still
-// ships exactly-two-slot modes (the frontend's assumption, task 66).
+// ships exactly-two-slot modes (the frontend's assumption, task 66). The
+// task-83 suite drives the 3/4-pad fields (triangle/square) for wall shapes,
+// slanted-wall reflection, oriented paddle hits and N-wall scoring.
 // Run: node apong-test.js
 "use strict";
 const fs = require("fs");
@@ -128,6 +130,27 @@ const label = (id) => String(document.getElementById(id).textContent); // String
 // line). For the vertical left/right walls used by the 2-paddle tests this is
 // just the paddle's vertical center, so setY(p, center) sets p.off directly.
 const setY = (p, c) => { p.off = c; };
+// The game's geometry constants (mirrored from game.js — the harness places
+// the ball itself, so it needs them too).
+const BALL_R = 8, PADDLE_H = 90;
+// Deterministic ball placement just inside a wall's face: the center sits
+// BALL_R + eps from the wall line so the next frame's paddleCollision or
+// stationaryBounce sees it as "reached the face" (both trigger at d = -BALL_R).
+const placeBallOnWall = (w, off, eps) => {
+  const e = (eps === undefined) ? 0.5 : eps;
+  const t = (w.len * off - (BALL_R + e)) / w.len; // along-wall fraction
+  const x = w.ax + (w.bx - w.ax) * t - w.nx * (BALL_R + e);
+  const y = w.ay + (w.by - w.ay) * t - w.ny * (BALL_R + e);
+  api.ball.x = x;
+  api.ball.y = y;
+};
+// The exact reflection a generic wall bounce must produce: v - 2(v.n)n.
+const reflected = (vx, vy, w) => {
+  const vn = vx * w.nx + vy * w.ny;
+  return { x: vx - 2 * vn * w.nx, y: vy - 2 * vn * w.ny };
+};
+// The paddle's along-wall center (for hit tests); equals off on rectangle walls.
+const pOff = (p) => (p.ref) ? ((p.cx - p.ref.ax) * p.ref.dx + (p.cy - p.ref.ay) * p.ref.dy) : p.off;
 
 console.log("== APong deterministic tests (real game.js) ==");
 
@@ -354,6 +377,11 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("setWalls: two walls remain (the field shape changed)", ws().length === 2);
   check("setWalls: the paddles re-attach to the matching walls", ws()[0].paddles.length === 1 && ws()[1].paddles.length === 1);
 
+  // ... and back to a full rectangle so the later suites start from the
+  // default field (setWalls does not restore the rectangle on its own).
+  api.setMode("medium");
+  check("setMode rebuilds the rectangle after setWalls", ws().length === 4 && ws().map((w) => w.edge).join(",") === "left,right,top,bottom");
+
   // Detach a player/cpu from wall 1: a mode with both paddles on wall 0
   // leaves wall 1 with nothing attached -> it is stationary; the ball bounces
   // off the wall's full face instead of passing to score.
@@ -371,7 +399,149 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("unattached right wall: ball now moving left (reflected)", api.ball.vx < 0);
 }
 
-// --- 11: dropping back to a smaller mode rebuilds cleanly, no residue ---
+// --- 11: task 83 — the new wall geometry, physics: the 3/4-pad fields ---
+// The suite's rectangle tests only ever touch left/right; these exercise the
+// triangle and square: per-mode wall shapes, slanted-wall reflection,
+// oriented (non-axis-aligned) paddle hits, and N-wall scoring.
+{
+  // near(a, b) — exact (1e-6) for shape assertions; near(a, b, tol) —
+  // a tolerance for the physics (a frame of motion adds rounding).
+  const near = (a, b, tol) => Math.abs(a - b) < (tol === undefined ? 1e-6 : tol);
+
+  // -- Per-mode wall-shape assertions: the three shipped field shapes differ --
+  api.setMode("medium"); // rectangle (the 2-pad default)
+  check("shape: rectangle — 4 walls, left/right vertical + top/bottom horizontal",
+    api.walls().length === 4 &&
+    near(api.walls()[0].len, 500) && near(api.walls()[1].len, 500) &&
+    near(Math.abs(api.walls()[0].dx), 0) && near(Math.abs(api.walls()[2].dy), 0));
+
+  api.setMode("tri3"); // triangle (3-pad)
+  let tw = api.walls();
+  const TBASE = 464;
+  check("shape: triangle — 3 walls (wall 0 = base, 1 & 2 = slants)", tw.length === 3 && tw[0].wall === 0 && tw[1].wall === 1 && tw[2].wall === 2);
+  check("shape: triangle — all three sides equal (side = 464), base vertical, slants 60° (dy component ±0.5)",
+    near(tw[0].len, TBASE) && near(tw[1].len, TBASE) && near(tw[2].len, TBASE) &&
+    near(Math.abs(tw[0].dy), 1) && near(Math.abs(tw[1].dy), 0.5) && near(Math.abs(tw[2].dy), 0.5));
+  check("shape: triangle — the base normal points LEFT (out of the field, away from the interior)",
+    near(tw[0].nx, -1) && near(tw[0].ny, 0));
+  check("shape: triangle — slant normals point OUT at ±60° (the two slanted directions of a 3-pad field)",
+    near(tw[1].nx, 0.5) && near(tw[1].ny, -Math.sqrt(3) / 2) && near(tw[2].nx, 0.5) && near(tw[2].ny, Math.sqrt(3) / 2));
+
+  // -- Slanted-wall reflection: the generic bounce v' = v - 2(v.n)n on a slant.
+  // tri3's slant walls each carry a paddle, so a full-face bounce needs a wall
+  // with nothing attached: register a 2-paddle triangle mode whose paddles sit
+  // on the base (wall 0) and the lower slant (wall 2) — the upper slant
+  // (wall 1) is then stationary and reflects off its full face. The triangle's
+  // interior sits below the upper slant (base at x≈300, apex at x≈651).
+  api.registerMode("slantbounce", { label: "SL", field: "triangle", slots: [
+    { schemes: ["wasd"], wall: 0 },
+    { schemes: ["easy"], wall: 2 },
+  ]});
+  api.setMode("slantbounce");
+  tw = api.walls();
+  check("slantbounce: upper slant is stationary (no paddle); base + lower slant have one each",
+    tw[1].paddles.length === 0 && tw[0].paddles.length === 1 && tw[2].paddles.length === 1);
+  st().scores = [0, 0, 0];
+  st().mode = "playing";
+  // Ball well inside the triangle, aimed up toward the upper slant. It reaches
+  // the slant's full face mid-pump and must bounce — not exit.
+  api.ball.x = 440; api.ball.y = 150; api.ball.vx = 0; api.ball.vy = -6; api.ball.spin = 0;
+  pump(10); // the ball reaches the slant face mid-pump (the base/lower paddles are far away)
+  const wantUp = reflected(0, -6, tw[1]);
+  check("slanted wall: a ball aimed at the upper slant reflects (stays in play, no score)", st().mode === "playing" && st().scores[1] === 0);
+  check("slanted wall: reflection matches v - 2(v.n)n (upper slant)", near(api.ball.vx, wantUp.x, 0.01) && near(api.ball.vy, wantUp.y, 0.01));
+  check("slanted wall: reflected ball moves away from the slant (v.n < 0)", (api.ball.vx * tw[1].nx + api.ball.vy * tw[1].ny) < 0);
+  // Now the LOWER slant is the stationary wall: a second registered mode with
+  // the upper slant carrying the paddle instead. The interior sits above the
+  // lower slant, so the ball is aimed down (+y) and must reflect off its face.
+  api.registerMode("slantbounce2", { label: "SL2", field: "triangle", slots: [
+    { schemes: ["wasd"], wall: 0 },
+    { schemes: ["easy"], wall: 1 },
+  ]});
+  api.setMode("slantbounce2");
+  tw = api.walls();
+  st().mode = "playing";
+  api.ball.x = 440; api.ball.y = 350; api.ball.vx = 0; api.ball.vy = 6; api.ball.spin = 0;
+  pump(10); // the ball reaches the lower slant face mid-pump
+  const wantLo = reflected(0, 6, tw[2]);
+  check("slanted wall (lower slant): reflection matches v - 2(v.n)n", near(api.ball.vx, wantLo.x, 0.01) && near(api.ball.vy, wantLo.y, 0.01));
+
+  // -- Oriented paddle hit on a slant: the return is the wall's INWARD normal
+  // (a slanted direction — NOT a horizontal axis). Back to the full tri3 field,
+  // park the upper-slant paddle at the slant's middle and aim the ball from
+  // 30px inside the field straight down the slant's outward normal — it hits
+  // the paddle's center (s ≈ 0, no deflection) and returns along the inward normal.
+  api.setMode("tri3");
+  tw = api.walls();
+  const slantMid = [(tw[1].ax + tw[1].bx) / 2, (tw[1].ay + tw[1].by) / 2];
+  setY(sl()[1], tw[1].len / 2);
+  api.ball.x = slantMid[0] - tw[1].nx * 30; // 30px inside the field, on the outward normal
+  api.ball.y = slantMid[1] - tw[1].ny * 30;
+  api.ball.vx = tw[1].nx * 6; api.ball.vy = tw[1].ny * 6; api.ball.spin = 0; // toward the slant
+  pump(6); // closes the 30px gap and meets the paddle's center
+  check("oriented hit: the slant paddle hit the ball and sent it back into the triangle",
+    st().mode === "playing" && (api.ball.vx * tw[1].nx + api.ball.vy * tw[1].ny) < 0);
+  check("oriented hit: the return runs along the slant's inward normal (slanted, not axis-aligned)",
+    near(api.ball.vx / Math.hypot(api.ball.vx, api.ball.vy), -tw[1].nx, 0.01) &&
+    near(api.ball.vy / Math.hypot(api.ball.vx, api.ball.vy), -tw[1].ny, 0.01));
+
+  // -- N-wall scoring (triangle): a miss through the upper slant scores the
+  // base (wall 0) — in an equilateral triangle every pair of normals has the
+  // same dot (−0.5), so oppositeWall's most-anti-parallel rule resolves the
+  // tie to the first wall in the registry (wall 0). Park the upper-slant
+  // paddle near the apex (far from the slant's middle) and send the ball past
+  // it, through the slant's middle, so it escapes and scores the opposite wall.
+  tw = api.walls();
+  setY(sl()[1], tw[1].len - 5);
+  st().scores = [0, 0, 0];
+  st().mode = "playing";
+  api.ball.x = slantMid[0] - tw[1].nx * 10; // 10px inside the triangle
+  api.ball.y = slantMid[1] - tw[1].ny * 10;
+  api.ball.vx = tw[1].nx * 6; api.ball.vy = tw[1].ny * 6; api.ball.spin = 0; // toward the slant
+  pump(8); // crosses the slant (the parked paddle is near the apex, far away) and escapes
+  check("N-wall scoring (triangle): a miss through the upper slant scores the base (wall 0, the opposite-wall tie-break)",
+    st().scores[0] === 1 && st().scores[1] === 0 && st().scores[2] === 0);
+
+  // -- The square: same generic physics on 4 walls, N-wall scoring --
+  api.setMode("sq4");
+  let qw = api.walls();
+  check("shape: square — 4 walls, all sides = 464 (a true square)", qw.length === 4 && qw.every((w) => near(w.len, 464)));
+  check("shape: square — normals point out (left -x, top -y, right +x, bottom +y)",
+    near(qw[0].nx, -1) && near(qw[1].ny, -1) && near(qw[2].nx, 1) && near(qw[3].ny, 1));
+  // A miss through the top wall (wall 1) scores the bottom (wall 3): the exact
+  // anti-parallel pair. Park the top paddle at its a-end (top-LEFT corner, off
+  // 5) and send the ball through the top wall's RIGHT side (x=600, clear of
+  // the paddle's span) so it escapes rather than being saved.
+  setY(sl()[1], 5);
+  st().scores = new Array(4).fill(0); // resize to the 4-wall field
+  st().mode = "playing";
+  api.ball.x = 600; api.ball.y = 18 + 10; // 10px inside the top wall, at x=600 (right of the paddle)
+  api.ball.vx = 0; api.ball.vy = -6; api.ball.spin = 0;
+  pump(6); // crosses the top wall and escapes
+  check("N-wall scoring (square): a miss through the top wall scores the bottom wall (opposite)",
+    st().scores[3] === 1 && st().scores[0] === 0 && st().scores[1] === 0 && st().scores[2] === 0);
+  // A hit by the right-wall paddle (wall 2): park it at the wall's middle and
+  // send the ball into it — the return is along the wall's inward normal
+  // (leftward, -x), a horizontal return, but via the generic oriented path.
+  // (The top-escape point above left the game in the serve countdown; the ball
+  // only moves while playing.)
+  qw = api.walls();
+  setY(sl()[2], qw[2].len / 2);
+  st().mode = "playing";
+  const rightMid = [(qw[2].ax + qw[2].bx) / 2, (qw[2].ay + qw[2].by) / 2];
+  api.ball.x = rightMid[0] - qw[2].nx * 10; // 10px INSIDE the square, on the right wall
+  api.ball.y = rightMid[1];
+  api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0; // toward the right wall
+  pump(6); // closes the 10px gap and meets the paddle's center
+  check("oriented hit (square): the right-wall paddle hit sent the ball left, along the wall's inward normal",
+    st().mode === "playing" && api.ball.vx < 0 && near(api.ball.vy, 0));
+
+  // -- Back to the rectangle: the classic physics is unchanged --
+  api.setMode("medium");
+  check("back to the rectangle: 4 walls, classic left/right/top/bottom", api.walls().length === 4 && api.walls().map((w) => w.edge).join(",") === "left,right,top,bottom");
+}
+
+// --- 12: dropping back to a smaller mode rebuilds cleanly, no residue ---
 {
   api.setMode("medium");
   check("back to 2 slots after a 4-slot mode (surplus dropped)", sl().length === 2);
@@ -381,7 +551,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("reset: ready screen with paddles centered", st().mode === "ready" && sl().every((p) => p.off === p.ref.len / 2));
 }
 
-// --- 9: task 82 — paddle-count selector logic + dynamic scoreboard ---
+// --- 13: task 82 — paddle-count selector logic + dynamic scoreboard ---
 {
   // The 3/4-paddle CPU modes are generated for every difficulty (task 52 rule:
   // VS = all paddles human, otherwise 1 human + the rest CPU).
