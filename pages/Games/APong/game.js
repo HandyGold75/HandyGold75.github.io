@@ -7,11 +7,10 @@ const overlay = document.getElementById("overlay");
 const overlayTitle = document.getElementById("overlay-title");
 const overlayText = document.getElementById("overlay-text");
 const startBtn = document.getElementById("start-btn");
-const scorePlayerEl = document.getElementById("score-player");
-const scoreCpuEl = document.getElementById("score-cpu");
-const scoreLabelPlayerEl = document.getElementById("score-label-player");
-const scoreLabelCpuEl = document.getElementById("score-label-cpu");
+const scoreboardEl = document.getElementById("scoreboard");
+const controlsHintEl = document.getElementById("controls-hint");
 const difficultySelect = document.getElementById("difficulty");
+const paddleSelect = document.getElementById("paddles");
 const themeSelect = document.getElementById("theme");
 
 const W = canvas.width;
@@ -33,13 +32,16 @@ const STATE = {
 };
 
 // ---------- Game state ----------
-// Scores are per wall (0 = left, 1 = right). A point goes to the wall the
-// ball passed on the opposite side; paddles sharing a wall score together.
-// The current scoreboard displays the two walls (exactly-2 assumption).
+// Scores are per wall, sized to the current wall count: scores[w.wall] holds
+// that wall's total. A point goes to the wall the ball passed on the opposite
+// side (the geometrically opposite wall, see oppositeWall()); paddles sharing
+// a wall score together. The scoreboard shows one block per wall that has a
+// paddle (the two side walls in a rectangle, every wall in triangle/square).
 const state = {
   mode: STATE.READY,
-  scores: [0, 0],
-  serveTo: 1, // 1 = ball goes right (toward wall 1), -1 = left (toward wall 0)
+  scores: [0, 0], // per-wall scores, sized to walls.length by startGame()
+  serveWall: 1, // wall id the ball is served toward (loser-serve rule)
+  serveDir: { x: 1, y: 0 }, // unit vector the serve is launched along (toward the serving wall)
   serveTimer: 0,
   rally: 0,
   winnerWall: -1, // wall that took the match when GAME_OVER, else -1
@@ -53,9 +55,15 @@ const state = {
 // all driven by the scheme, so adding a scheme is one table entry plus a
 // reference from a mode — nothing else changes.
 const SCHEMES = {
-  wasd: { kind: "human", up: ["w", "W"], down: ["s", "S"] },
-  arrows: { kind: "human", up: ["ArrowUp", "Numpad8"], down: ["ArrowDown", "Numpad2"] },
-  mouse: { kind: "human", mouse: true },
+  wasd: { kind: "human", name: "W/S", up: ["w", "W"], down: ["s", "S"] },
+  arrows: { kind: "human", name: "\u2191/\u2193", up: ["ArrowUp", "Numpad8"], down: ["ArrowDown", "Numpad2"] },
+  mouse: { kind: "human", name: "mouse", mouse: true },
+  // A 4th human scheme (U/O up/down + K) so an all-human 3/4-paddle match
+  // never shares a key with the other three (WASD / arrows / mouse).
+  ujk: { kind: "human", name: "U/O", up: ["u", "U"], down: ["o", "O"] },
+  // A 4th human scheme (I/J up/down) so a 4-paddle all-human match can give
+  // every paddle its own keys without any scheme sharing a key with another.
+  ij: { kind: "human", name: "I/J", up: ["i", "I"], down: ["j", "J"] },
   // The CPU schemes are the "easy / medium / hard" brains. The task's naming
   // (easy/medium/hard) maps onto the preset keys, whose display names shifted
   // (see DIFFICULTIES): scheme "easy" runs the preset shown as "Easy".
@@ -92,46 +100,89 @@ const DIFFICULTY_ORDER = ["medium", "hard", "expert"];
 // A mode is a list of slots: { schemes: [scheme ids], wall: 0 | 1 }. The
 // wall fixes the paddle's x; the attached schemes decide its control (a
 // human slot may combine several input schemes, a CPU slot carries its
-// brain). The slot count is NOT fixed — modes for 3/4 paddles are added by
-// extending this table (task 52). The current frontend assumes exactly two
-// slots (one per wall), so the displayed modes keep that shape.
+// brain). The slot count is NOT fixed: the 3/4-pad modes below (task 52)
+// carry 3 or 4 slots, and the frontend is fully dynamic — the scoreboard
+// builds one block per scoring wall and the paddles selector (2/3/4) picks
+// the field shape (see §4 of SKILL.md).
 const MODES = {
-  medium: { label: "Easy", slots: [
+  medium: { label: "Easy", field: "rectangle", slots: [
     { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
     { schemes: ["easy"], wall: 1 },
   ]},
-  hard: { label: "Medium", slots: [
+  hard: { label: "Medium", field: "rectangle", slots: [
     { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
     { schemes: ["medium"], wall: 1 },
   ]},
-  expert: { label: "Hard", slots: [
+  expert: { label: "Hard", field: "rectangle", slots: [
     { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
     { schemes: ["hard"], wall: 1 },
   ]},
-  human: { label: "VS", ballSpeed: 6.5, slots: [
+  human: { label: "VS", field: "rectangle", ballSpeed: 6.5, slots: [
     { schemes: ["wasd", "mouse"], wall: 0 },
     { schemes: ["arrows"], wall: 1 },
   ]},
+  // 3/4-paddle padel modes (task 52): the field takes one wall per paddle.
+  // Every mode carries the field shape it needs (applyModeShape re-builds the
+  // wall table when the mode changes); each slot sits on its own wall.
+  //   3-pad: triangle field — left wall + the two slanted walls.
+  //   4-pad: square field — the four walls.
+  // CPU brains: "easy"/"medium"/"hard" (the Easy/Medium/Hard presets).
+  // All-human 3/4-pad: one scheme per paddle, no key overlaps.
+  tri3: { label: "3-pad", field: "triangle", slots: [
+    { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
+    { schemes: ["medium"], wall: 1 },
+    { schemes: ["medium"], wall: 2 },
+  ]},
+  tri3v: { label: "3-pad VS", field: "triangle", ballSpeed: 6.5, slots: [
+    { schemes: ["wasd", "mouse"], wall: 0 },
+    { schemes: ["arrows"], wall: 1 },
+    { schemes: ["ujk"], wall: 2 },
+  ]},
+  sq4: { label: "4-pad", field: "square", slots: [
+    { schemes: ["wasd", "mouse"], wall: 0 },
+    { schemes: ["easy"], wall: 1 },
+    { schemes: ["easy"], wall: 2 },
+    { schemes: ["easy"], wall: 3 },
+  ]},
+  sq4v: { label: "4-pad VS", field: "square", ballSpeed: 6.5, slots: [
+    { schemes: ["wasd", "mouse"], wall: 0 },
+    { schemes: ["arrows"], wall: 1 },
+    { schemes: ["ujk"], wall: 2 },
+    { schemes: ["ij"], wall: 3 },
+  ]},
 };
 const currentMode = { value: "medium" };
+// The paddle-count selector (2 / 3 / 4) is a second axis on top of the Mode
+// (difficulty) selector (task 82 / 52): it fixes the field shape and how
+// many paddles there are; the Mode axis fixes who drives them (VS = all
+// human, otherwise 1 human + the rest CPU).
+let currentPaddleCount = 2;
 
 // ---------- Slots (the live paddles) ----------
 // One paddle object per slot of the current mode. Paddles are reused across
 // mode switches (same wall) so a mid-rally mode change keeps positions.
 let slots = [];
 
+// A paddle sits on one side of a wall. Its canvas position (paddle's
+// bounding-box top-left, x/y) is the authoritative, controllable value; the
+// wall it is attached to is bound by attachPaddlesToWalls (p.ref) with a
+// drawing angle (p.angle). `off` is the along-wall scalar of the paddle
+// center; layoutPaddleCenter derives cx/cy so a paddle sits correctly on any
+// wall, including the slanted triangle walls (task 52).
 function makePaddle(wall) {
   return {
     wall,
-    x: wall === 0 ? PADDLE_MARGIN : W - PADDLE_MARGIN - PADDLE_W,
-    y: H / 2 - PADDLE_H / 2,
-    vy: 0,
-    prevY: H / 2 - PADDLE_H / 2, // paddle-momentum source
-    targetY: H / 2 - PADDLE_H / 2,
+    off: 0, // paddle center's along-wall scalar (from the wall a-point); layoutPaddleCenter derives cx/cy
+    voff: 0, // along-wall velocity
+    prevOff: 0, // paddle-momentum source
+    targetOff: 0,
     input: { up: false, down: false },
     schemes: [], // resolved SCHEMES entries
     kind: "human", // "human" | "cpu"
     preset: null, // cpu: DIFFICULTIES key
+    ref: null, // the wall object this paddle sits on (attachPaddlesToWalls)
+    angle: 0, // paddle's along-wall angle (radians), for oriented drawing
+    cx: 0, cy: 0, // paddle center (derived from the wall, layoutPaddleCenter)
     // per-CPU brain state
     cpuSpeed: 0,
     reactTimer: 0, // frames left until this CPU reacts to the last hit
@@ -148,10 +199,11 @@ function buildSlots() {
   const prev = slots;
   slots = mode.slots.map((spec, i) => {
     const p = prev[i] || makePaddle(spec.wall);
-    if (p.wall !== spec.wall) {
-      p.wall = spec.wall;
-      p.x = spec.wall === 0 ? PADDLE_MARGIN : W - PADDLE_MARGIN - PADDLE_W;
-    }
+    p.wall = spec.wall;
+    // The paddle sits at its wall's midpoint (along-wall scalar). Positions are
+    // reset on each (re)build so a field-shape change (task 81) is always clean.
+    const w = walls.find((x) => x.wall === spec.wall);
+    p.off = w ? w.len / 2 : 0;
     p.schemes = spec.schemes.map((id) => SCHEMES[id]).filter(Boolean);
     const cpuScheme = p.schemes.find((s) => s.kind === "cpu");
     p.kind = cpuScheme ? "cpu" : "human";
@@ -165,92 +217,317 @@ function buildSlots() {
     return p;
   });
   attachPaddlesToWalls();
+  for (const p of slots) layoutPaddleCenter(p);
   rebuildKeyMap();
+}
+
+// ---------- Field shapes (task 52 / 81) ----------
+// The playfield takes one wall per paddle, except the 2-paddle modes which
+// keep the standard rectangle (wall 0 = left, wall 1 = right, plus the
+// stationary top/bottom). Triangle (3 walls) and square (4 walls) place the
+// field inside the canvas with a small margin; every wall carries its own
+// paddle in the 3/4-paddle modes.
+// Side length for the equal-sided 3/4-paddle fields (tasks 91/92): the play
+// area's short dimension (the canvas is 800×500, so H − 2·margin). The square
+// is side×side; the triangle is equilateral with this side. Both are centered
+// on the ball's spawn point (W/2, H/2) so the walls surround the center evenly.
+const EQUAL_SIDE = H - 2 * PADDLE_MARGIN;
+const FIELD_SHAPES = {
+  rectangle: [
+    { wall: 0, edge: "left" },
+    { wall: 1, edge: "right" },
+    { wall: 2, edge: "top" },
+    { wall: 3, edge: "bottom" },
+  ],
+  // Triangle (task 92): a true equilateral triangle — all three sides equal
+  // (side = EQUAL_SIDE, the same inset as the square) and centered on the
+  // ball's spawn point (W/2, H/2) so the three walls surround the center
+  // evenly. The base is the vertical wall (wall 0, the classic human side),
+  // offset left of center by EQUAL_SIDE·√3/6; the two equal slants meet at
+  // the right apex, offset right of center by EQUAL_SIDE·√3/3 (which puts the
+  // centroid — where the ball spawns — at the field center).
+  triangle: [
+    { wall: 0, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, by: H - PADDLE_MARGIN },
+    { wall: 1, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
+    { wall: 2, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
+  ],
+  // Square (task 91): a true square — all four sides equal (side =
+  // EQUAL_SIDE), centered on the ball's spawn point. Wall ids 0..3 =
+  // left/top/right/bottom so the classic left/right paddles stay on 0/1.
+  square: [
+    { wall: 0, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
+    { wall: 1, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: PADDLE_MARGIN },
+    { wall: 2, ax: W / 2 + EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
+    { wall: 3, ax: W / 2 - EQUAL_SIDE / 2, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
+  ],
+};
+
+// (Re)build the field from a shape definition. Called by applyMode when the
+// mode's field differs from the current wall table (mode-driven field shape),
+// and by the dev hook setWalls.
+function applyModeShape(shapeId) {
+  const defs = FIELD_SHAPES[shapeId] || FIELD_SHAPES.rectangle;
+  walls = defs.map(makeWall);
+  layoutWalls();
+  attachPaddlesToWalls();
 }
 
 // ---------- Wall registry ----------
 // The field boundary, expressed as a list of walls. The wall count is
-// dynamic. The current field is a rectangle (4 walls): the two side walls
-// (wall 0 = left, wall 1 = right) each carry an attached paddle (active),
-// while the two horizontal walls (wall 2 = top, wall 3 = bottom) carry
-// nothing (stationary — the ball bounces off their full face). The 3/4-paddle
-// modes (task 52) reconfigure this table into a triangle (3 walls) or square
-// (4 walls), each wall carrying its own paddle.
+// dynamic. Each wall is a geometric segment (ax,ay)-(bx,by) with an outward
+// unit normal (nx,ny) pointing away from the field interior, so the ball
+// bounces off any wall — straight or slanted — with the same physics
+// (the generic reflection below). The default field is a rectangle (4 walls):
+// the two side walls (wall 0 = left at x = PADDLE_MARGIN, wall 1 = right at
+// x = W - PADDLE_MARGIN) each carry an attached paddle (active), while the
+// two horizontal walls (wall 2 = top, wall 3 = bottom) span the full width
+// and carry nothing (stationary — the ball bounces off their full face).
+// The 3/4-paddle modes (task 52) replace this table with a triangle (3 walls)
+// or square (4 walls), each wall carrying its own paddle.
 // A wall with an attached paddle is active: the paddle moves by its scheme
 // and a ball that gets past the paddle can score. A wall with nothing
-// attached is stationary: the ball bounces off the wall's full face, as if
+// attached is stationary: the ball reflects off the wall's full face, as if
 // it were a stationary paddle. The wall count and the paddles attached to
 // each wall are independent — the mode decides the paddles (task 66), this
 // table decides the field shape.
+//
+// Default segment geometry per edge name, so a wall can be described
+// compactly as { wall, edge }. Slanted walls (task 52) pass explicit
+// { wall, ax, ay, bx, by } instead.
+const RECT_EDGES = {
+  left:   { ax: PADDLE_MARGIN,     ay: 0,   bx: PADDLE_MARGIN,     by: H },
+  right:  { ax: W - PADDLE_MARGIN, ay: 0,   bx: W - PADDLE_MARGIN, by: H },
+  top:    { ax: 0,                 ay: 0,   bx: W,                 by: 0 },
+  bottom: { ax: 0,                 ay: H,   bx: W,                 by: H },
+};
+
+// Build a wall object from a definition ({ wall, edge } for the default
+// rectangle edge, or { wall, ax, ay, bx, by } for any segment).
+function makeWall(def) {
+  let ax, ay, bx, by;
+  if (typeof def.ax === "number" && typeof def.bx === "number") {
+    ax = def.ax; ay = def.ay; bx = def.bx; by = def.by;
+  } else {
+    const g = RECT_EDGES[def.edge] || RECT_EDGES.top;
+    ax = g.ax; ay = g.ay; bx = g.bx; by = g.by;
+  }
+  return { wall: def.wall, edge: def.edge, ax, ay, bx, by, nx: 0, ny: -1, paddles: [] };
+}
+
 let walls = [
-  { wall: 0, edge: "left", paddles: [] },
-  { wall: 1, edge: "right", paddles: [] },
-  { wall: 2, edge: "top", paddles: [] },
-  { wall: 3, edge: "bottom", paddles: [] },
+  makeWall({ wall: 0, edge: "left" }),
+  makeWall({ wall: 1, edge: "right" }),
+  makeWall({ wall: 2, edge: "top" }),
+  makeWall({ wall: 3, edge: "bottom" }),
 ];
 
+// A reference point inside the field (the average of the wall midpoints),
+// used to orient each wall's normal outward.
+function fieldCentroid() {
+  let sx = 0, sy = 0;
+  for (const w of walls) { sx += (w.ax + w.bx) / 2; sy += (w.ay + w.by) / 2; }
+  const n = walls.length || 1;
+  return { x: sx / n, y: sy / n };
+}
+
+// Orient every wall's outward normal: the perpendicular to its segment, flipped
+// to point away from the field interior (the centroid). Recomputed whenever
+// the wall list changes.
+function layoutWalls() {
+  const c = fieldCentroid();
+  for (const w of walls) {
+    const dx = w.bx - w.ax, dy = w.by - w.ay;
+    const len = Math.hypot(dx, dy) || 1;
+    let nx = -dy / len, ny = dx / len;
+    const mx = (w.ax + w.bx) / 2, my = (w.ay + w.by) / 2;
+    if ((c.x - mx) * nx + (c.y - my) * ny > 0) { nx = -nx; ny = -ny; }
+    w.nx = nx; w.ny = ny;
+    w.dx = dx / len; w.dy = dy / len; // unit direction a -> b (the along-wall axis)
+    w.len = len;
+  }
+}
+layoutWalls();
+
 // (Re)attach the current mode's paddles to their walls. Paddles whose wall
-// id is not present in the field are ignored.
+// id is not present in the field are ignored. Also binds each paddle to its
+// wall object (p.ref) and sets its drawing angle (p.angle) so the paddle can
+// sit on any wall orientation.
 function attachPaddlesToWalls() {
   for (const w of walls) w.paddles.length = 0;
   for (const p of slots) {
     const w = walls.find((x) => x.wall === p.wall);
-    if (w) w.paddles.push(p);
+    if (w) {
+      w.paddles.push(p);
+      p.ref = w;
+    } else {
+      p.ref = null;
+    }
   }
 }
 
-// A wall with nothing attached: the ball bounces off the wall's full face,
-// as if it were a stationary paddle that never moves.
+// Look up the wall object by its wall id.
+const wallById = (id) => walls.find((w) => w.wall === id);
+
+// ---------- Mode selection (task 82 / 52) ----------
+// The two selectors combine into one MODES key: the Mode axis (medium/hard/
+// expert/human) fixes the brain (and whether it is VS), the paddle count
+// (2/3/4) fixes the field shape. 2 paddles map straight onto the classic
+// keys; 3/4 paddles derive their mode from the mode base (CPU mode: the human
+// paddle keeps the base slot's schemes, the rest take the base CPU brain on
+// their own wall — task 52 "VS = all paddles human, otherwise 1 human + rest
+// CPU") or the all-human tri3v/sq4v keys.
+const PADDLE_BASE = { 3: "tri3", 4: "sq4" };
+function computeModeKey(modeBase, count) {
+  if (count === 2) return modeBase;
+  if (modeBase === "human") return count === 3 ? "tri3v" : "sq4v";
+  // The generated CPU mode for this difficulty + paddle count (created above);
+  // key on the mode-base STRING, not the mode object.
+  return "cpu-" + count + "-" + modeBase;
+}
+// The 3/4-paddle CPU modes (task 82): one human paddle on wall 0 with the
+// selected difficulty, the rest CPU on the other walls — generated once from
+// the paddle-count base so the selectors only ever reference existing keys.
+for (const base of ["medium", "hard", "expert"]) {
+  for (const count of [3, 4]) {
+    const key = "cpu-" + count + "-" + base;
+    if (MODES[key]) continue;
+    const def = Object.assign({}, MODES[PADDLE_BASE[count]]);
+    def.label = PADDLE_BASE[count].label + " \u00b7 " + MODES[base].label;
+    const cpuScheme = MODES[base].slots[1].schemes[0];
+    def.slots = [Object.assign({}, MODES[base].slots[0])];
+    for (let w = 1; w < count; w++) def.slots.push({ schemes: [cpuScheme], wall: w });
+    MODES[key] = def;
+  }
+}
+
+// ---------- Dynamic scoreboard (task 82) ----------
+// One block per wall that carries a paddle, rebuilt on every mode change
+// (buildScoreboard): a 2-paddle rectangle shows two blocks (the side walls;
+// top/bottom are stationary and score nothing), a triangle three, a square
+// four. `scoreEls` pairs each block's label/value spans with its wall id so
+// updateScores/updateScoreLabels never assume a fixed layout.
+let scoreEls = []; // [{ label, value, wall }] per scoring wall, in wall order
+// Per-wall scoreboard spans are looked up by id first and created only if
+// absent: in the page the ids are not in the static HTML so this creates them;
+// in the test harness (two game instances over one DOM stub) it makes both
+// instances share the same spans. The block wrapper is recreated each build.
+function scoreElFor(id, cls) {
+  let el = document.getElementById(id);
+  if (!el) { el = document.createElement("span"); el.id = id; }
+  el.className = cls;
+  return el;
+}
+function buildScoreboard() {
+  scoreboardEl.textContent = "";
+  scoreEls = [];
+  for (const w of walls) {
+    if (w.paddles.length === 0) continue; // stationary wall: no block
+    const block = document.createElement("div");
+    block.className = "score-block";
+    const labelEl = scoreElFor("score-label-" + w.wall, "score-label");
+    const valueEl = scoreElFor("score-" + w.wall, "score");
+    block.appendChild(labelEl);
+    block.appendChild(valueEl);
+    scoreboardEl.appendChild(block);
+    scoreEls.push({ label: labelEl, value: valueEl, wall: w.wall });
+  }
+}
+function updateScoreLabels() {
+  for (const e of scoreEls) e.label.textContent = sideLabel(e.wall);
+}
+
+// The wall the ball passed on the opposite side: the wall whose outward normal
+// is the negative of the escape wall's (the two faces pointing at each other
+// across the field). For the default left/right rectangle the escape from the
+// left (wall 0) is a point for the right (wall 1) and vice versa, exactly as
+// before. Returns null if the field has no such opposite (a degenerate shape).
+function oppositeWall(escapeWall) {
+  let best = null;
+  let bestDot = 1; // anything above this (closer to -1) wins
+  for (const w of walls) {
+    if (w.wall === escapeWall.wall) continue;
+    const dot = w.nx * escapeWall.nx + w.ny * escapeWall.ny;
+    if (dot < bestDot) { bestDot = dot; best = w; }
+  }
+  return best;
+}
+
+// The serve direction: the unit vector from the field centroid toward the
+// middle of the wall segment the ball is being served toward. For the default
+// rectangle this is +x (toward the right wall) or -x (toward the left wall),
+// the classic horizontal serve.
+function serveDirOf(wall) {
+  const c = fieldCentroid();
+  const mx = (wall.ax + wall.bx) / 2, my = (wall.ay + wall.by) / 2;
+  const vx = mx - c.x, vy = my - c.y;
+  const len = Math.hypot(vx, vy) || 1;
+  return { x: vx / len, y: vy / len };
+}
+
+// Derive a paddle's center (p.cx, p.cy) and drawing angle from the wall it is
+// attached to, so it is drawn oriented along the wall. The paddle's position is
+// the along-wall scalar p.off (its center on the wall line); the blade is
+// centered PADDLE_W/2 into the field from the wall line so one face sits on the
+// wall. For the current left/right rectangle this reproduces the classic
+// vertical paddle exactly (left: cx = PADDLE_MARGIN + PADDLE_W/2, cy = off).
+// p.angle is the wall's along-wall angle, used for oriented drawing.
+function layoutPaddleCenter(p) {
+  const w = p.ref;
+  if (!w) return;
+  const rx = w.ax + p.off * w.dx;
+  const ry = w.ay + p.off * w.dy;
+  p.cx = rx - (PADDLE_W / 2) * w.nx;
+  p.cy = ry - (PADDLE_W / 2) * w.ny;
+  p.angle = Math.atan2(w.dy, w.dx);
+}
+
+// A wall with nothing attached: the ball reflects off the wall's full face,
+// as if it were a stationary paddle that never moves. The reflection is
+// generic — it works for any segment orientation: v' = v - 2(v.n)n, with the
+// ball snapped back to a distance BALL_R from the wall plane. A small
+// tolerance on the segment projection covers the field's corners.
 function stationaryBounce(w) {
-  if (w.wall === 0) {
-    if (ball.vx < 0 && ball.x - BALL_R <= PADDLE_MARGIN) {
-      ball.x = PADDLE_MARGIN + BALL_R;
-      ball.vx = Math.abs(ball.vx);
-    }
-  } else if (w.wall === 1) {
-    if (ball.vx > 0 && ball.x + BALL_R >= W - PADDLE_MARGIN) {
-      ball.x = W - PADDLE_MARGIN - BALL_R;
-      ball.vx = -Math.abs(ball.vx);
-    }
-  } else if (w.wall === 2) {
-    if (ball.y - BALL_R < 0) {
-      ball.y = BALL_R;
-      ball.vy = Math.abs(ball.vy);
-    }
-  } else if (w.wall === 3) {
-    if (ball.y + BALL_R > H) {
-      ball.y = H - BALL_R;
-      ball.vy = -Math.abs(ball.vy);
-    }
-  }
+  const d = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny; // signed distance (negative = inside)
+  if (d < -BALL_R) return;                 // ball has not reached the wall
+  const vn = ball.vx * w.nx + ball.vy * w.ny; // velocity toward the wall
+  if (vn <= 0) return;                     // ball moving away
+  const sx = w.bx - w.ax, sy = w.by - w.ay;
+  const s2 = sx * sx + sy * sy || 1;
+  const t = ((ball.x - w.ax) * sx + (ball.y - w.ay) * sy) / s2;
+  if (t < -0.02 || t > 1.02) return;       // outside this wall's segment
+  ball.x -= (d + BALL_R) * w.nx;           // snap to the wall face
+  ball.y -= (d + BALL_R) * w.ny;
+  ball.vx -= 2 * vn * w.nx;                // reflect the velocity
+  ball.vy -= 2 * vn * w.ny;
 }
 
-// A single paddle's collision on its wall. (Top/bottom paddle orientations
-// arrive with the 3/4-paddle field, task 52.)
+// A single paddle's collision on its wall. Generic — it works for any wall
+// orientation: the ball bounces when its edge reaches the paddle's inner face
+// (PADDLE_W from the wall line, into the field) within the paddle's length
+// span. A ball that is outside the paddle's span slips past (a miss) and can
+// score. For the current left/right rectangle this reduces exactly to the
+// classic test (window [p.x-6, p.x+PADDLE_W] on x, [p.y-8, p.y+PADDLE_H+8] on y).
 function paddleCollision(p) {
-  if (p.wall === 0) {
-    if (
-      ball.vx < 0 &&
-      ball.x - BALL_R <= p.x + PADDLE_W &&
-      ball.x - BALL_R >= p.x - 6 &&
-      ball.y >= p.y - BALL_R &&
-      ball.y <= p.y + PADDLE_H + BALL_R
-    ) {
-      ball.x = p.x + PADDLE_W + BALL_R;
-      paddleHit(p);
-    }
-  } else if (p.wall === 1) {
-    if (
-      ball.vx > 0 &&
-      ball.x + BALL_R >= p.x &&
-      ball.x + BALL_R <= p.x + PADDLE_W + 6 &&
-      ball.y >= p.y - BALL_R &&
-      ball.y <= p.y + PADDLE_H + BALL_R
-    ) {
-      ball.x = p.x - BALL_R;
-      paddleHit(p);
-    }
-  }
+  const w = p.ref;
+  if (!w) return;
+  // The ball must be moving toward the paddle (toward the wall).
+  if (ball.vx * w.nx + ball.vy * w.ny <= 0) return;
+  // Signed distance of the ball center from the wall line (negative inside).
+  const d = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny;
+  // The ball's outward edge reaches the paddle's inner face when the center is
+  // at d = -(PADDLE_W + BALL_R). A tolerance on the far side (12px past the
+  // face) lets a fast ball that has overshot the thin paddle in one frame still
+  // register the hit (the ball can no longer be inside the paddle).
+  const near = -(PADDLE_W + BALL_R);
+  const far = 12 - BALL_R;
+  if (d < near || d > far) return;
+  // The ball must be within the paddle's length span; otherwise it is a miss.
+  const s = (ball.x - p.cx) * w.dx + (ball.y - p.cy) * w.dy;
+  if (Math.abs(s) > PADDLE_H / 2 + BALL_R) return;
+  // Snap the ball so its outward edge sits on the paddle's inner face.
+  ball.x += (near - d) * w.nx;
+  ball.y += (near - d) * w.ny;
+  paddleHit(p);
 }
 
 // Key -> {paddle, dir} lookup for the current mode (both e.key and e.code
@@ -279,42 +556,73 @@ function mousePaddle() {
 
 const isCoopMode = () => slots.length > 0 && slots.every((p) => p.kind === "human");
 
-// Side (wall) names for the scoreboard: the two displayed sides are wall 0
-// (left) and wall 1 (right).
+// Side (wall) names for the scoreboard (one per scoring wall, any count):
+// the human wall is "You" (solo modes) or "Player n" (VS/co-op), every
+// CPU wall is "CPU n".
 function sideLabel(wall) {
-  const coop = isCoopMode();
-  if (wall === 0) return coop ? "Player 1" : "You";
-  return coop ? "Player 2" : "CPU";
+  const p = slots.find((s) => s.wall === wall);
+  if (p && p.kind === "human") {
+    const n = slots.filter((s) => s.kind === "human").findIndex((s) => s === p) + 1;
+    return isCoopMode() ? "Player " + n : "You";
+  }
+  const n = slots.filter((s) => s.kind === "cpu").findIndex((s) => s.wall === wall) + 1;
+  return n > 1 ? "CPU " + n : "CPU";
 }
 
 function applyMode(name) {
   const mode = MODES[name];
   if (!mode) return;
   currentMode.value = name;
+  // The field shape is mode-driven (task 81): (re)build the wall table for the
+  // mode's shape (rectangle for 2-paddle, triangle/square for 3/4-paddle).
+  applyModeShape(mode.field || "rectangle");
   buildSlots();
   const cpu = slots.find((p) => p.kind === "cpu");
   // Serve speed: the CPU brain's ballSpeed, or the mode's own for all-human
   // modes (VS uses the "human" preset's 6.5).
   ball.baseSpeed = cpu ? DIFFICULTIES[cpu.preset].ballSpeed : mode.ballSpeed || 6;
   if (state.mode !== STATE.PLAYING) ball.speed = ball.baseSpeed;
-  // Side labels + game-over overlay refresh (a mode change is safe
-  // mid-rally).
-  scoreLabelPlayerEl.textContent = sideLabel(0);
-  scoreLabelCpuEl.textContent = sideLabel(1);
+  // Side labels + scores (the scores array is sized to the wall count) + the
+  // game-over overlay refresh (a mode change is safe mid-rally).
+  buildScoreboard();
+  updateScoreLabels();
+  updateScores();
+  if (controlsHintEl) controlsHintEl.textContent = controlsHintText();
   if (state.mode === STATE.GAME_OVER) {
-    updateScores();
     showOverlay(
       winTitle(state.winnerWall),
-      `Final score ${state.scores[0]} – ${state.scores[1]}<br>${mode.label} selected.`,
+      `Final score ${scoreLine()}<br>${mode.label} selected.`,
       "Play again"
     );
   }
 }
 
+// "1–0–2–1" style final-score line, one number per scoring wall in order.
+function scoreLine() {
+  return walls
+    .filter((w) => w.paddles.length > 0)
+    .map((w) => state.scores[w.wall])
+    .join("–");
+}
+
+// Controls readout for the current mode: which keys (and the mouse) drive
+// each paddle, shown under the canvas and on the ready overlay.
+function controlsHintText() {
+  const parts = [];
+  for (const p of slots) {
+    const names = [];
+    for (const s of p.schemes) if (s.kind === "human" && s.name && !names.includes(s.name)) names.push(s.name);
+    if (names.length) parts.push(sideLabel(p.wall) + ": " + names.join(" + "));
+  }
+  if (parts.length) return parts.join(" \u00b7 ") + "  \u00b7  Space: start / pause  \u00b7  R: restart";
+  return "Space: start / pause \u00b7 R: restart";
+}
+
 function winTitle(winnerWall) {
   const coop = isCoopMode();
   if (winnerWall === 0) return coop ? "PLAYER 1 WINS!" : "YOU WIN!";
-  return coop ? "PLAYER 2 WINS!" : "CPU WINS";
+  const n = slots.filter((s) => s.kind === "cpu").findIndex((s) => s.wall === winnerWall) + 1;
+  return coop ? "PLAYER " + n + " WINS!" : (n > 1 ? "CPU " + n + " WINS" : "CPU WINS");
 }
 
 const ball = {
@@ -329,8 +637,6 @@ const ball = {
   spin: 0, // per-frame vertical nudge left over from the last paddle hit
 };
 
-let mouseX = null;
-
 // ---------- Paddle momentum ----------
 // A moving paddle "punches" the ball a little in the direction it was
 // traveling on contact. A human paddle's contribution is its actual
@@ -343,7 +649,7 @@ let mouseX = null;
 const MOMENTUM = { transfer: 0.22, maxPunch: 2.6, spinFactor: 0.05, decay: 0.96 };
 
 function paddleDeltaAtHit(p) {
-  return p.kind === "human" ? p.y - p.prevY : p.vy;
+  return p.kind === "human" ? p.off - p.prevOff : p.voff;
 }
 
 function clamp(v, min, max) {
@@ -356,14 +662,16 @@ function canvasY(clientY) {
   return (clientY - rect.top) * (canvas.height / rect.height);
 }
 
+let mouseY = null;
+
 canvas.addEventListener("mousemove", (e) => {
-  mouseX = canvasY(e.clientY);
+  mouseY = canvasY(e.clientY);
 });
 
 canvas.addEventListener(
   "touchmove",
   (e) => {
-    if (e.touches.length > 0) mouseX = canvasY(e.touches[0].clientY);
+    if (e.touches.length > 0) mouseY = canvasY(e.touches[0].clientY);
     e.preventDefault();
   },
   { passive: false }
@@ -373,7 +681,7 @@ window.addEventListener("keydown", (e) => {
   const map = keyMap[e.key] || keyMap[e.code];
   if (map) {
     map.paddle.input[map.dir] = true;
-    if (map.paddle === mousePaddle()) mouseX = null; // keyboard takes over
+    if (map.paddle === mousePaddle()) mouseY = null; // keyboard takes over
     return;
   }
   if (e.key === " ") {
@@ -399,23 +707,25 @@ startBtn.addEventListener("click", () => {
 
 // ---------- Flow control ----------
 function startGame() {
-  state.scores = [0, 0];
+  state.scores = new Array(walls.length).fill(0);
   state.winnerWall = -1;
   updateScores();
   hideOverlay();
-  prepareServe(1);
+  prepareServe(wallById(1) || wallById(0));
 }
 
 function resetGame() {
   state.mode = STATE.READY;
-  state.scores = [0, 0];
+  state.scores = new Array(walls.length).fill(0);
   state.winnerWall = -1;
   updateScores();
   for (const p of slots) {
-    p.y = H / 2 - PADDLE_H / 2;
-    p.vy = 0;
-    p.prevY = p.y;
+    const w = p.ref;
+    p.off = w ? w.len / 2 : H / 2;
+    p.voff = 0;
+    p.prevOff = p.off;
     p.input = { up: false, down: false };
+    layoutPaddleCenter(p);
   }
   ball.x = W / 2;
   ball.y = H / 2;
@@ -425,7 +735,7 @@ function resetGame() {
   state.trail = [];
   showOverlay(
     "APONG",
-    'Mouse or W / S / Arrow keys to move.<br>Space to start or pause.<br>Coop: pick "VS" mode — P1 uses W/S, P2 uses arrows or numpad.',
+    controlsHintText() + "<br>Coop: pick the \u201cVS\u201d mode \u2014 every paddle becomes a player.",
     "Start"
   );
 }
@@ -446,8 +756,9 @@ function togglePauseOrStart() {
   }
 }
 
-function prepareServe(direction) {
-  state.serveTo = direction;
+function prepareServe(serveWall) {
+  state.serveWall = serveWall.wall;
+  state.serveDir = serveDirOf(serveWall);
   state.serveTimer = 55; // ~0.9s
   state.rally = 0;
   state.trail = [];
@@ -461,16 +772,18 @@ function prepareServe(direction) {
 }
 
 function launchBall() {
-  const angle = (Math.random() * 0.6 - 0.3) * Math.PI; // -54°..+54°
-  ball.vx = Math.cos(angle) * ball.speed * state.serveTo;
+  // Launch along the serve direction with a random ±54° spread around it (the
+  // classic horizontal serve when the direction is horizontal).
+  const base = Math.atan2(state.serveDir.y, state.serveDir.x);
+  const angle = base + (Math.random() * 0.6 - 0.3) * Math.PI;
+  ball.vx = Math.cos(angle) * ball.speed;
   ball.vy = Math.sin(angle) * ball.speed;
   state.mode = STATE.PLAYING;
 }
 
 function pointScored(winnerWall) {
+  if (winnerWall < 0 || winnerWall >= state.scores.length) state.scores = new Array(walls.length).fill(0);
   state.scores[winnerWall]++;
-  // The serve goes to the side that just scored.
-  state.serveTo = winnerWall === 1 ? 1 : -1;
   updateScores();
 
   const winner = state.scores.findIndex((s) => s >= WIN_SCORE);
@@ -492,13 +805,13 @@ function pointScored(winnerWall) {
       "Play again"
     );
   } else {
-    prepareServe(state.serveTo);
+    // The serve goes to the side that just scored.
+    prepareServe(wallById(winnerWall) || wallById(1));
   }
 }
 
 function updateScores() {
-  scorePlayerEl.textContent = state.scores[0];
-  scoreCpuEl.textContent = state.scores[1];
+  for (const e of scoreEls) e.value.textContent = state.scores[e.wall] || 0;
 }
 
 // ---------- Overlay ----------
@@ -517,91 +830,124 @@ function hideOverlay() {
 // Drive every paddle of the current mode from its own scheme.
 function updateSlots(dt) {
   for (const p of slots) {
-    p.prevY = p.y;
+    p.prevOff = p.off;
     if (p.kind === "human") updateHumanPaddle(p, dt);
     else updateCpuPaddle(p, dt);
+    layoutPaddleCenter(p); // keep the center/angle in sync with the live position
   }
 }
 
 function updateHumanPaddle(p, dt) {
   if (p.input.up) {
-    p.y -= PADDLE_SPEED * dt;
-    p.vy = -PADDLE_SPEED;
+    const d = -PADDLE_SPEED * dt;
+    p.off += d; p.voff = d;
   } else if (p.input.down) {
-    p.y += PADDLE_SPEED * dt;
-    p.vy = PADDLE_SPEED;
-  } else if (p === mousePaddle() && mouseX !== null) {
-    p.targetY = mouseX - PADDLE_H / 2;
-    p.y += (p.targetY - p.y) * Math.min(1, 0.35 * dt);
-    p.vy = (p.targetY - p.y) * 0.35;
+    const d = PADDLE_SPEED * dt;
+    p.off += d; p.voff = d;
+  } else if (p === mousePaddle() && mouseY !== null) {
+    // Mouse control: for the vertical walls that use the mouse (the classic
+    // left/right, and the left wall of the 3/4-pad shapes) the along-wall
+    // offset is the canvas y, so the paddle eases toward the pointer.
+    const targetOff = mouseY;
+    p.off += (targetOff - p.off) * Math.min(1, 0.35 * dt);
+    p.voff = (targetOff - p.off) * 0.35;
   } else {
-    p.vy *= Math.pow(0.9, dt);
+    p.voff *= Math.pow(0.9, dt);
   }
-  p.y = Math.max(0, Math.min(H - PADDLE_H, p.y));
+  const min = PADDLE_H / 2, max = (p.ref ? p.ref.len : H) - PADDLE_H / 2;
+  p.off = Math.max(min, Math.min(max, p.off));
 }
 
-// CPU brain per paddle. Same logic as the classic single-CPU version, but
-// wall-aware: a wall-0 CPU tracks the ball while it moves left.
+// A CPU paddle's "home" (where it drifts when the ball is moving away): the
+// midpoint of its wall, as the along-wall scalar. For the left/right rectangle
+// this is the classic canvas-center position.
+function paddleWallHome(p) {
+  return p.ref ? p.ref.len / 2 : H / 2;
+}
+
+// The ball's projected position along a paddle's wall (the along-wall scalar
+// where the ball crosses the wall's line) — used for CPU aiming.
+function ballOffOnWall(p) {
+  const w = p.ref;
+  if (!w) return ball.y;
+  return (ball.x - w.ax) * w.dx + (ball.y - w.ay) * w.dy;
+}
+
+// CPU brain per paddle. Wall-aware: the ball is "incoming" when it moves toward
+// this paddle's own wall (velocity has a component along the wall's outward
+// normal), and the paddle drifts home to its wall's midpoint when the ball moves
+// away. For the current left/right rectangle this reduces exactly to the classic
+// single-CPU version (incoming from ball.vx, home at the canvas center).
 function updateCpuPaddle(p, dt) {
   // Late reaction: right after the other side's hit the CPU simply stays put,
   // longer on easy. Then it starts tracking the ball.
   if (p.reactTimer > 0) {
     p.reactTimer -= dt;
-    p.vy = 0;
+    p.voff = 0;
     return;
   }
 
+  const w = p.ref;
   const preset = DIFFICULTIES[p.preset];
-  const incoming = p.wall === 1 ? ball.vx > 0 : ball.vx < 0;
+  const incoming = w ? ball.vx * w.nx + ball.vy * w.ny > 0 : (ball.vx > 0);
 
   // Presets with returnToCenter: false ("Easy"/"Medium"): no drift back to
   // center. While the ball is moving away the CPU stays put; it only starts
   // moving after the other side's hit, once the reaction delay is over.
   if (!preset.returnToCenter && !incoming) {
-    p.vy = 0;
+    p.voff = 0;
     return;
   }
 
   // Presets with returnToCenter: true ("Medium"/"Hard"): track the ball when
-  // it's coming, otherwise drift back to center.
-  let target = H / 2 - PADDLE_H / 2;
+  // it's coming, otherwise drift back to its wall's midpoint.
+  let target = paddleWallHome(p);
   if (incoming) {
-    const aimY = ball.y + p.error * PADDLE_H;
-    target = aimY - PADDLE_H / 2;
+    target = ballOffOnWall(p) + p.error * PADDLE_H;
   }
-  const diff = target - p.y;
+  const diff = target - p.off;
   const maxStep = p.cpuSpeed * dt;
   if (Math.abs(diff) > 4) {
     const step = Math.max(-maxStep, Math.min(maxStep, diff * 0.15 * dt + Math.sign(diff) * 0.4 * dt));
-    p.y += Math.max(-maxStep, Math.min(maxStep, step));
-    p.vy = Math.max(-maxStep, Math.min(maxStep, step));
+    p.off += Math.max(-maxStep, Math.min(maxStep, step));
+    p.voff = Math.max(-maxStep, Math.min(maxStep, step));
   } else {
-    p.vy *= 0.8;
+    p.voff *= 0.8;
   }
-  p.y = Math.max(0, Math.min(H - PADDLE_H, p.y));
+  const min = PADDLE_H / 2, max = (p.ref ? p.ref.len : H) - PADDLE_H / 2;
+  p.off = Math.max(min, Math.min(max, p.off));
 }
 
 function paddleHit(p) {
-  // Relative position: -1 (hit top) .. +1 (hit bottom)
-  const rel = (ball.y - (p.y + PADDLE_H / 2)) / (PADDLE_H / 2 + BALL_R);
-  const clamped = Math.max(-1, Math.min(1, rel));
+  const w = p.ref;
+  // Contact offset along the paddle's wall, normalized to -1 (the a-end, i.e.
+  // "top" for the left/right rectangle) .. +1 (the b-end, "bottom").
+  const s = (ball.x - p.cx) * w.dx + (ball.y - p.cy) * w.dy;
+  const clamped = Math.max(-1, Math.min(1, s / (PADDLE_H / 2 + BALL_R)));
   const maxAngle = (50 * Math.PI) / 180;
   const angle = clamped * maxAngle;
 
   ball.speed = Math.min(ball.maxSpeed, ball.speed + ball.speedUp);
-  const direction = p.wall === 0 ? 1 : -1;
-  ball.vx = Math.cos(angle) * ball.speed * direction;
-  ball.vy = Math.sin(angle) * ball.speed;
+  // Return along the wall's inward normal, deflected by `angle` toward the
+  // contact point (the inward normal rotated by the along-wall direction).
+  // For the left/right rectangle this reduces exactly to the classic
+  // vx = cos(angle)*speed*dir, vy = sin(angle)*speed (both walls have the same
+  // along-wall direction, (0,1), so the deflection is screen-consistent).
+  const cosA = Math.cos(angle), sinA = Math.sin(angle);
+  ball.vx = (-w.nx * cosA + w.dx * sinA) * ball.speed;
+  ball.vy = (-w.ny * cosA + w.dy * sinA) * ball.speed;
 
-  // Paddle momentum: a moving paddle pushes the ball a bit in the direction
-  // it was traveling. The punch is capped (maxPunch) and the total speed is
-  // clamped to maxSpeed, so extreme paddle velocities cannot be abused.
+  // Paddle momentum: a moving paddle pushes the ball a bit along the wall in
+  // the direction it was traveling. The punch is capped (maxPunch) and the
+  // total speed is clamped to maxSpeed, so extreme paddle velocities cannot be
+  // abused. (For the vertical rectangle this is the classic ball.vy += punchV.)
   const punchV = clamp(
     paddleDeltaAtHit(p) * MOMENTUM.transfer,
     -MOMENTUM.maxPunch,
     MOMENTUM.maxPunch
   );
-  ball.vy += punchV;
+  ball.vx += punchV * w.dx;
+  ball.vy += punchV * w.dy;
   ball.spin = punchV * MOMENTUM.spinFactor; // slight curve in flight
   const totalSpeed = Math.hypot(ball.vx, ball.vy);
   if (totalSpeed > ball.maxSpeed) {
@@ -649,12 +995,23 @@ function updateBall(dt) {
     }
   }
 
-  // Scoring: the ball passed all paddles off the field. A left exit is a
-  // point for the right wall (wall 1); a right exit, for the left wall
-  // (wall 0). (Tied to the current left/right field; task 52 generalizes the
-  // pass-through for the triangle/square.)
-  if (ball.x < -BALL_R * 2) pointScored(1);
-  else if (ball.x > W + BALL_R * 2) pointScored(0);
+  // Scoring: the ball passed all paddles off the field — it crossed one of the
+  // wall segments beyond a small margin (BALL_R*2). The escape wall is the one
+  // it is furthest beyond (a ball slipping out of a corner is still a point for
+  // the side it got past, matching the classic rectangle). The point goes to
+  // the wall on the opposite side (oppositeWall: the most anti-parallel face).
+  // Stationary walls reflect the ball before it can cross, so an escape always
+  // goes through a wall the ball got past its paddle on.
+  let escape = null;
+  let bestDist = -Infinity;
+  for (const w of walls) {
+    const d = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny; // >0 = beyond the wall
+    if (d > BALL_R * 2 && d > bestDist) { bestDist = d; escape = w; }
+  }
+  if (escape) {
+    const target = oppositeWall(escape);
+    pointScored(target ? target.wall : escape.wall);
+  }
 }
 
 // ---------- Themes ----------
@@ -736,7 +1093,7 @@ const COSMETICS = {
 };
 
 let cosmetics = { unlocked: { paddle: ["classic"], field: ["classic"] }, selected: { paddle: "classic", field: "classic" } };
-let paddleSelect, fieldSelect;
+let paddleSkinSelect, fieldSelect; // cosmetic skin selects (paddleSelect above is the paddle-COUNT select, task 82)
 let populateCosmeticSelects = () => {};
 let unlockToastEl = null;
 let unlockToastTimer = null;
@@ -859,9 +1216,9 @@ function buildCosmeticsUI() {
   label.className = "select-label";
   label.setAttribute("for", "paddle-skin");
   label.textContent = "Paddle";
-  paddleSelect = document.createElement("select");
-  paddleSelect.id = "paddle-skin";
-  paddleSelect.className = "toolbar-select";
+  paddleSkinSelect = document.createElement("select");
+  paddleSkinSelect.id = "paddle-skin";
+  paddleSkinSelect.className = "toolbar-select";
   const fieldLabel = document.createElement("label");
   fieldLabel.className = "select-label";
   fieldLabel.setAttribute("for", "field-skin");
@@ -874,7 +1231,7 @@ function buildCosmeticsUI() {
   moreBtn.textContent = "More";
   moreBtn.title = "Cosmetics & progress";
   toolbar.appendChild(label);
-  toolbar.appendChild(paddleSelect);
+  toolbar.appendChild(paddleSkinSelect);
   toolbar.appendChild(fieldLabel);
   toolbar.appendChild(fieldSelect);
   toolbar.appendChild(moreBtn);
@@ -894,10 +1251,10 @@ function buildCosmeticsUI() {
     }
   };
 
-  paddleSelect.addEventListener("change", () => {
-    cosmetics.selected.paddle = paddleSelect.value;
+  paddleSkinSelect.addEventListener("change", () => {
+    cosmetics.selected.paddle = paddleSkinSelect.value;
     saveCosmetics();
-    paddleSelect.blur(); // keep arrow keys free for the paddles
+    paddleSkinSelect.blur(); // keep arrow keys free for the paddles
   });
   fieldSelect.addEventListener("change", () => {
     cosmetics.selected.field = fieldSelect.value;
@@ -905,7 +1262,7 @@ function buildCosmeticsUI() {
     fieldSelect.blur();
   });
   populateCosmeticSelects = () => {
-    renderSelect(paddleSelect, "paddle");
+    renderSelect(paddleSkinSelect, "paddle");
     renderSelect(fieldSelect, "field");
   };
   populateCosmeticSelects();
@@ -959,21 +1316,38 @@ function draw() {
   ctx.fillStyle = field.bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Center net
+  // Field boundary: stroke the wall segments so the field shape is always
+  // visible (the rectangle's sides sit on the canvas edge, but 3/4-paddle
+  // fields have slanted walls that would otherwise be invisible).
   ctx.strokeStyle = field.net;
   ctx.lineWidth = 2;
-  ctx.setLineDash([10, 12]);
-  ctx.beginPath();
-  ctx.moveTo(W / 2, 0);
-  ctx.lineTo(W / 2, H);
-  ctx.stroke();
   ctx.setLineDash([]);
-
-  // Midline circle accent
-  ctx.strokeStyle = "rgba(85, 85, 255, 0.12)";
   ctx.beginPath();
-  ctx.arc(W / 2, H / 2, 60, 0, Math.PI * 2);
+  for (const w of walls) {
+    ctx.moveTo(w.ax, w.ay);
+    ctx.lineTo(w.bx, w.by);
+  }
   ctx.stroke();
+
+  // Center net + midline circle accent: these make sense only for the
+  // standard two-paddle rectangle (a vertical divider). Other field shapes
+  // (task 52) have no center line, so they are drawn only when every wall is
+  // an axis-aligned rectangle edge (exactly four, left/right/top/bottom).
+  const rectField = walls.length === 4 && walls.every((w) => RECT_EDGES[w.edge]);
+  if (rectField) {
+    ctx.strokeStyle = field.net;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 12]);
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 0);
+    ctx.lineTo(W / 2, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(85, 85, 255, 0.12)";
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2, 60, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   // Ball trail
   for (let i = 0; i < state.trail.length; i++) {
@@ -985,14 +1359,21 @@ function draw() {
     ctx.fill();
   }
 
-  // Paddles: human paddles use the selected skin (+ glow), CPUs stay classic
+  // Paddles: human paddles use the selected skin (+ glow), CPUs stay classic.
+  // Each paddle is drawn oriented along its wall (translated to its center,
+  // rotated to the wall's along-wall angle). For the left/right rectangle the
+  // rotation is 90deg, which renders the blade exactly as before.
   const pSkin = selectedPaddleSkin();
   for (const p of slots) {
     const skin = p.kind === "human" ? pSkin : PADDLE_SKINS.classic;
     ctx.shadowColor = skin.glow;
     ctx.shadowBlur = 10;
     ctx.fillStyle = skin.color;
-    ctx.fillRect(p.x, p.y, PADDLE_W, PADDLE_H);
+    ctx.save();
+    ctx.translate(p.cx, p.cy);
+    ctx.rotate(p.angle);
+    ctx.fillRect(-PADDLE_H / 2, -PADDLE_W / 2, PADDLE_H, PADDLE_W);
+    ctx.restore();
   }
   ctx.shadowBlur = 0;
 
@@ -1047,12 +1428,20 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// ---------- Difficulty & theme controls ----------
+// ---------- Mode / paddle-count / theme controls ----------
 // Blur after a change so arrow keys go to the paddles, not back to the
-// dropdown (a focused <select> would otherwise change the mode on ↑/↓).
+// dropdown (a focused <select> would otherwise change the mode on ↑/↓). The
+// Mode and Paddles selectors combine via computeModeKey (task 82).
 difficultySelect.addEventListener("change", () => {
-  applyMode(difficultySelect.value);
+  applyMode(computeModeKey(difficultySelect.value, currentPaddleCount));
   difficultySelect.blur();
+});
+paddleSelect.addEventListener("change", () => {
+  const count = parseInt(paddleSelect.value, 10) || 2;
+  if (count === currentPaddleCount) return;
+  currentPaddleCount = count;
+  applyMode(computeModeKey(difficultySelect.value, count));
+  paddleSelect.blur();
 });
 themeSelect.addEventListener("change", () => {
   applyTheme(themeSelect.value);
@@ -1079,13 +1468,15 @@ window.__apong = {
   slots: () => slots,
   walls: () => walls,
   setWalls: (defs) => {
-    walls = defs.map((d) => ({ wall: d.wall, edge: d.edge, paddles: [] }));
+    walls = defs.map(makeWall);
+    layoutWalls();
     attachPaddlesToWalls();
   },
   modes: MODES,
   schemes: SCHEMES,
   registerMode: (name, def) => { MODES[name] = def; },
   setMode: applyMode,
+  computeModeKey: (modeBase, count) => computeModeKey(modeBase, count),
   start: startGame,
   reset: resetGame,
 };
