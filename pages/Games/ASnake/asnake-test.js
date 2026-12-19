@@ -328,5 +328,34 @@ check("moveAccum is serialized in the save slot", typeof saved.players["0"].move
 api.restore();
 check("restored player has a numeric moveAccum", typeof api.state().players["0"].moveAccum === "number");
 
+// --- 14: the stats bar and the game-over screen show LENGTH (tail + 1),
+// not the pea count (task 88) ---
+api.start();
+st = api.state();
+st.peas = [];                                 // no peas, so no accidental growth
+st.players["0"].tail = [[39, 20], [38, 20]];  // a length-3 snake (head + 2)
+pump(400);                                    // at least one stat window recalculation
+st = api.state();
+check("stats bar shows the length (tail + 1 = 3)", parseInt(els["stat-length"].textContent, 10) === 3);
+// a length-1 snake reads 1 (the head)
+api.start();
+st = api.state();
+st.peas = [];
+st.players["0"].tail = [];
+pump(400);
+check("a fresh snake has length 1 (the head)", parseInt(els["stat-length"].textContent, 10) === 1);
+// the game-over screen carries the same +1
+api.start();
+st = api.state();
+st.peas = [];
+st.players["0"].crd = [40, 20];
+st.players["0"].dir = "right";
+st.players["0"].curDir = "right";
+st.players["0"].tail = [[41, 20], [42, 20], [43, 20]];  // tail 3 -> length 4
+pump(300);                                     // collides -> over
+st = api.state();
+check("game over reached (length test)", st.phase === "over");
+check("game-over screen shows the length (tail + 1 = 4)", els["overlay-text"].innerHTML.indexOf("Length 4") === 0);
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

@@ -358,7 +358,8 @@
     } else if (kind === "over") {
       title.textContent = "GAME OVER";
       var p = state.players[localId];
-      text.innerHTML = "Length " + p.tail.length + " &nbsp;-&nbsp; " + fmtTime(state.playMs) +
+      // the length includes the head (+1 over the tail, task 88)
+      text.innerHTML = "Length " + (p.tail.length + 1) + " &nbsp;-&nbsp; " + fmtTime(state.playMs) +
         "<br>Press Enter or R for a new game.";
       btn.textContent = "Play again";
     }
@@ -374,7 +375,8 @@
     el.overlay.classList.add("hidden");
   }
 
-  // ---------- stats bar (mirror of the Go statsBar: Time Peas Size FPS TPS) ----------
+  // ---------- stats bar (mirror of the Go stats bar: Time Length Size FPS TPS;
+  // Length = tail + head, i.e. the peas eaten + 1, task 88) ----------
   function fmtTime(ms) {
     var t = Math.max(0, ms);
     function z(n) { return (n < 10 ? "0" : "") + n; }
@@ -412,7 +414,7 @@
     var p = state.players[localId];
     if (recalced) {
       // refreshed exactly when the measurement window recalculates them
-      el.statPeas.textContent = p.tail.length;
+      el.statLength.textContent = p.tail.length + 1; // length = tail + head (task 88)
       el.statSize.textContent = GRID_W + "x" + GRID_H;
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
@@ -558,7 +560,7 @@
     el["start-btn"] = document.getElementById("start-btn");
     el.statsbar = document.getElementById("statsbar");
     el.statTime = document.getElementById("stat-time");
-    el.statPeas = document.getElementById("stat-peas");
+    el.statLength = document.getElementById("stat-length");
     el.statSize = document.getElementById("stat-size");
     el.statFps = document.getElementById("stat-fps");
     el.statTps = document.getElementById("stat-tps");
