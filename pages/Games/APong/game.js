@@ -942,6 +942,10 @@ function updateCpuPaddle(p, dt) {
       } else {
         target = park(edgePoint); // edge bounce: hold the paddle on the edge point
       }
+    } else {
+      // Plain return (no strategy): aim at the ball's projected crossing point
+      // plus the per-rally aim error — the CPU's default tracking behavior.
+      target = ballOffOnWall(p) + p.error * PADDLE_H;
     }
   }
   const diff = target - p.off;

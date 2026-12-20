@@ -641,6 +641,23 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("flick strategy: CPU leads the edge point (settles ≈ 325, not 295)",
     Math.abs(cpuH.off - 325) < 5);
 
+  // Plain return (no strategy): the CPU must track the ball's projected
+  // crossing point — the default behavior. Regression: the task-84 strategy
+  // branch once replaced the plain aim, leaving target at the wall midpoint,
+  // so the CPU never moved on any difficulty.
+  api.setMode("expert");
+  const cpuT = sl()[1];
+  st().mode = "playing";
+  st().scores = [0, 0];
+  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = -1; api.ball.spin = 0; // crossing wall 1 at ≈186
+  cpuT.reactTimer = 0; cpuT.error = 0;
+  cpuT.strategy = null;
+  cpuT.off = 250; // parked at the wall midpoint
+  pump(10);
+  check("plain return: CPU starts tracking the incoming ball (off < 245)", cpuT.off < 245);
+  pump(30);
+  check("plain return: CPU tracks the crossing point (off ≈ 210, ball y ≈ 210)", Math.abs(cpuT.off - 210) < 8);
+
   // An edge commit actually produces an edge return: the ball is straight for
   // the wall (y=250); the edge point (295, side +1) is where the paddle parks;
   // the ball's contact offset is s = 250 - 295 = -45 (paddle at its end) ->
