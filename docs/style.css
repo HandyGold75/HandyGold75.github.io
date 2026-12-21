@@ -464,6 +464,41 @@ body.anim-close #showhide img {
   to { transform: translateX(0); opacity: 1; }
 }
 
+/* ---------- spotify page (auth widget, pages/Spotify/spotify.js) ---------- */
+.spotify-hint {
+  color: #88b;
+  margin: 10px 0;
+}
+.spotify-hint.spotify-error {
+  color: #f77;
+}
+.spotify-user {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 10px;
+  background: #191919;
+  border: 4px solid #111;
+  border-radius: 10px;
+}
+.spotify-user .spotify-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 2px solid #55f;
+  flex-shrink: 0;
+}
+.spotify-user .spotify-username {
+  color: #fbdf56; /* site yellow for the highlighted value, like the stats bars */
+  margin: 0;
+  text-align: left;
+}
+.spotify-actions {
+  margin-top: 4px;
+}
+
 /* ---------- small screens ---------- */
 @media (max-width: 600px) {
   #sidebar { width: 150px; }

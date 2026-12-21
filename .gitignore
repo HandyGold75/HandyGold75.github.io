@@ -7,3 +7,4 @@ _*.html
 Thumbs.db
 .vscode/
 .idea/
+_test_spotify_real.js

@@ -38,7 +38,7 @@ If this file and the code disagree, the code wins — then fix this file.
 └── pages/              # All pages except index: one folder per page, named after the page
     ├── Links/          # links.html + links.js (data-driven grid, category fold state)
     ├── Contact/        # contact.html (static staggered rows)
-    ├── Spotify/        # spotify.html (static; the §4.4 widget goes here when built)
+    ├── Spotify/        # spotify.html + spotify.js (§4.4 auth done, task 85; widget next)
     └── Games/          # games.html + games.js (hub, data-driven) + games.css
         ├── APong/      # each game = one subfolder: <Name>.html (+ .css, .js)
         └── …           #   plus a nested SKILL.md (game-dev skill, see §4.6)
@@ -153,25 +153,32 @@ Edit the `LINKS` array at the top of `pages/Links/links.js` — that is the sing
 4. Add `<a class="nav dark" data-page="<name>.html" href="<relative href>">Label</a>` to **the sidebar of every page** (the sidebar block is duplicated per page — there is no shared include, by design). `data-page` is the bare lowercase filename; `nav.js` matches it against the last segment of the URL automatically. The `dark` class and the inline `sidebar-hidden` restore script in the skeleton are required: they apply the nav's resting state before the first paint, so a page switch/reload never flashes the menu open with raw blue buttons (task 73).
 5. Page-specific JS: load after `../../docs/nav.js`, and keep it in the page's own folder. `docs/transition.js` stays the **last** script on every page (page in/out animation; the links page relies on its `hg75-page-in-done` event).
 
-### 4.4 Spotify now-playing widget (Stage 2, target: `spotify.html`)
+### 4.4 Spotify page (Stage 2, target: `spotify.html`)
 
 Fully client-side plan (owner-approved scope — Spotify only, no Sonos API, no proxy, no server):
 
-1. **Auth: Spotify Implicit Grant** — redirect to `https://accounts.spotify.com/authorize?client_id=...&response_type=token&redirect_uri=...&scope=...`
-   - `client_id` is public and safe in a static site.
-   - Token arrives in the URL **fragment** (`#access_token=...`) — never touches a server; parse it in JS, then `history.replaceState` to clean the URL.
-   - Scopes needed: `user-read-playback-state` (display) + `user-modify-playback-state` (controls).
-2. **Store** the access token in `localStorage` (`hg75_spotify_token`); on page load, if present, go straight to polling.
+1. **Auth: Spotify Authorization Code + PKCE** (OAuth 2.1 for public clients; task 85 implemented this). ⚠️ The original plan here said *implicit grant* — that flow was **retired by Spotify on 2025-11-27** (new apps can't use it), so the page uses the current standard flow instead:
+   - `client_id` is public and safe in a static site (it lives in `pages/Spotify/spotify.js` as `CLIENT_ID` — a 32-char hex string from the developer dashboard).
+   - Flow: redirect to `https://accounts.spotify.com/authorize?client_id=...&response_type=code&redirect_uri=<this page URL>&scope=...&code_challenge=<S256>&state=<random>`; the PKCE verifier + state go to `localStorage` (`hg75_spotify_pkce`).
+   - Spotify redirects back to the same URL with `?code=...&state=...`; the JS verifies `state` (rejects the exchange on mismatch — CSRF protection), then exchanges the code at `POST https://accounts.spotify.com/api/token` **from the browser** — that endpoint answers CORS from our origin (verified), so no server is needed.
+   - The URL is cleaned immediately (`history.replaceState`) so codes/tokens never sit in the address bar.
+   - **Redirect URIs to register in the Spotify dashboard** (exact list, one per line):
+     - `https://www.handygold75.com/pages/Spotify/spotify.html`
+     - `http://127.0.0.1:8931/pages/Spotify/spotify.html`
+     - `http://localhost:8931/pages/Spotify/spotify.html`
+     (The code always redirects back to the page's *current* URL, so whichever is registered is the one used.)
+   - Scopes requested: `user-read-playback-state` (display) + `user-modify-playback-state` (controls) — auth itself only needs the read scope, but requesting both now avoids a second authorization for the widget tasks.
+2. **Store** the tokens in `localStorage` (`hg75_spotify_token` = JSON `{access, refresh, expires}`); on page load, if present, go straight to displaying the profile — the login survives page reloads (task 85). The display name/avatar/product are cached in `hg75_spotify_profile` so the username paints immediately, then `GET /v1/me` confirms.
 3. **Poll** `GET https://api.spotify.com/v1/me/player` every ~5 s with `Authorization: Bearer <token>`. Read:
    - `track.name`, `track.artists[].name` (join with ", "), `track.album.name`
    - `track.album.images` (pick an intermediate size; `images` array is large→small)
    - `device.name` (this is how the Sonos device shows up — it is the active device), `device.is_active`
    - `progress_ms`, `duration_ms` → progress bar; `is_playing` → state.
 4. **Controls:** `PUT https://api.spotify.com/v1/me/player/play | pause | next | previous` (optional later: volume via `PUT /v1/me/player/volume`, seek via `PUT /v1/me/player/position`).
-5. **401 handling (critical):** implicit-grant tokens **expire after ~1 h with no refresh token** → on 401, stop polling, show a "Reconnect Spotify" button that re-runs the authorize flow.
+5. **401 handling (critical):** access tokens expire after ~1 h — but PKCE gives a **refresh token**, so on 401 refresh it (`grant_type=refresh_token`) and retry once. Only if the refresh also fails (revoked, or the app's refresh-token lifetime ran out) clear the stored tokens and show a "Connect again" button that re-runs the authorize flow.
 6. **No device connected:** Spotify returns `404` for `/me/player` when nothing is playing → show an idle state ("Nothing playing / Connect a device"), not an error.
-7. Keep the **entire widget in one self-contained JS file** (e.g. `pages/Spotify/spotify.js` + a `#widget` container in `pages/Spotify/spotify.html`) so it can be swapped/removed without touching anything else.
-8. Spotify Web API is HTTPS + CORS-enabled → fetch directly from the page origin; GitHub Pages (https) is fine.
+7. Keep the **entire widget in one self-contained JS file** (`pages/Spotify/spotify.js` + a `#spotify-widget` container in `pages/Spotify/spotify.html`) so it can be swapped/removed without touching anything else. Auth-widget styles live in `docs/style.css` under the "spotify page" section. Dev/test seam: `window.__spotify` (drivable by a node harness like the games' `__asnake`/`__apong`).
+8. Spotify Web API is HTTPS + CORS-enabled → fetch directly from the page origin; GitHub Pages (https) is fine. PKCE (WebCrypto SHA-256 + random bytes) needs a **secure context** — both `https://www.handygold75.com` and `http://localhost` qualify.
 
 ### 4.5 Git & deploy
 
