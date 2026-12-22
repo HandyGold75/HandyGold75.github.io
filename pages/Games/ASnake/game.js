@@ -7,22 +7,22 @@
 
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
-  var GRID_W = 80, GRID_H = 80;   // cells; square - syncFieldSize() makes both equal to the field size
+  var GRID_W = 40, GRID_H = 40;   // cells; square - syncFieldSize() makes both equal to the field size
   var TPS = 30;                    // base logic rate (the Go default); effectiveTps() may lift it (task 71)
-  var CELL = 12;                   // canvas px per cell -> 960x960 at the default field size of 80
+  var CELL = 12;                   // canvas px per cell -> 480x480 at the default field size of 40
   var PLUS_ONE_SECONDS = 1;        // the "+1" indicator lifetime (Go: PlusOneDelay = 1 s); converted to ticks per effective TPS
   var START_PEAS = 3;               // peas present at the start of every game (fixed; was a user option)
   var DEFAULTS = {
     speed: 5,          // snake steps per second (cells/s; task 71)
     spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks); float, 0.1-60
     spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
-    field: 80          // field size in cells; the field is square (width = height)
+    field: 40          // field size in cells; the field is square (width = height)
   };
   // per-option clamps (task 70): the toolbar inputs, the change handler and the
   // localStorage load all enforce the same min/max
   var OPTION_MINMAX = {
     speed: [1, 100], spawnDelay: [0.1, 60], spawnLimit: [1, 1000],
-    field: [20, 1000]
+    field: [10, 1000]
   };
   var STORE_KEY = "hg75_asnake_settings";
   var SAVE_KEY = "hg75_asnake_save";
@@ -410,9 +410,9 @@
     if (recalced) {
       // refreshed exactly when the measurement window recalculates them
       el.statLength.textContent = p.tail.length + 1; // length = tail + head (task 88)
-      // the actual field size: the playable area inside the 1-cell border
-      // (a field setting of 20 -> a 20x20 grid, whose field is 18x18)
-      el.statSize.textContent = (GRID_W - 2) + "x" + (GRID_H - 2);
+      // the field size: the full grid (the border included), so a field-size
+      // setting of 80 reads 80x80 and the default 40 reads 40x40
+      el.statSize.textContent = GRID_W + "x" + GRID_H;
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
       el.statTps.classList[tpsShown < tpsWarnBelow() ? "add" : "remove"]("tps-warn"); // red when lagging (task 72)

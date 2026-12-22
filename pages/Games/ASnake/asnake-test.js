@@ -68,6 +68,15 @@ if (!api) { console.log("FAIL: dev hook missing"); process.exit(1); }
 // run the real DOMContentLoaded init
 document._domReady();
 
+// The field's default is now 40 (task 97 follow-up), but the field-geometry
+// tests below were written for the 80x80 field, so run them on that size
+// (each test that changes the field restores to 80 at the end).
+{
+  const _f = els["set-field"];
+  _f.value = "80";
+  _f.listeners["change"].forEach(f => f.call(_f));
+}
+
 // ---- drive the real rAF loop ----
 function pump(ms, step) {
   // 34ms frames -> each frame carries exactly one 33.33ms tick (deterministic)
@@ -205,17 +214,17 @@ check("+1 fully cleared by the time the loop would stop", st.plusOneTicks === 0)
 
 // --- 10: adjustable field size (task 63) - square, no snapping to intervals (task 97) ---
 const fieldEl = els["set-field"];
-fieldEl.value = "40";
+fieldEl.value = "43";   // not a multiple of 4 -> proves the old /4 snap is gone
 fieldEl.listeners["change"].forEach(f => f.call(fieldEl));
-check("field is applied exactly (no snap to an interval)", parseInt(fieldEl.value, 10) === 40);
-check("settings.field updated", api.settings().field === 40);
-check("canvas resized to 40x40 (480x480)", els["game"].width === 480 && els["game"].height === 480);
+check("field is applied exactly (no snap to an interval)", parseInt(fieldEl.value, 10) === 43);
+check("settings.field updated", api.settings().field === 43);
+check("canvas resized to 43x43 (516x516)", els["game"].width === 516 && els["game"].height === 516);
 api.start();
 st = api.state();
-check("head starts at the new center (20,20)", st.players["0"].crd[0] === 20 && st.players["0"].crd[1] === 20);
-check("peas spawn inside the smaller field", st.peas.every(p => p[0] > 0 && p[0] < 39 && p[1] > 0 && p[1] < 39));
+check("head starts at the new center (21,21)", st.players["0"].crd[0] === 21 && st.players["0"].crd[1] === 21);
+check("peas spawn inside the field", st.peas.every(p => p[0] > 0 && p[0] < 42 && p[1] > 0 && p[1] < 42));
 
-// restore the default field for any later run in the same session
+// restore the standard test field for any later run in the same session
 fieldEl.value = "80";
 fieldEl.listeners["change"].forEach(f => f.call(fieldEl));
 
@@ -364,12 +373,12 @@ sizeField.value = "20";
 sizeField.listeners["change"].forEach(f => f.call(sizeField));
 api.start();
 pump(400);                                    // at least one stat window recalculation
-check("field 20 displays the actual size 18x18", els["stat-size"].textContent === "18x18");
+check("field 20 displays the size 20x20", els["stat-size"].textContent === "20x20");
 sizeField.value = "80";
 sizeField.listeners["change"].forEach(f => f.call(sizeField));
 api.start();
 pump(400);
-check("field 80 displays the actual size 78x78", els["stat-size"].textContent === "78x78");
+check("field 80 displays the size 80x80", els["stat-size"].textContent === "80x80");
 
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);
