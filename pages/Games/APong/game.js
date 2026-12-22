@@ -228,17 +228,30 @@ function buildSlots() {
   rebuildKeyMap();
 }
 
-// ---------- Field shapes (task 52 / 81) ----------
+// ---------- Field shapes (task 52 / 81 / 96) ----------
 // The playfield takes one wall per paddle, except the 2-paddle modes which
 // keep the standard rectangle (wall 0 = left, wall 1 = right, plus the
 // stationary top/bottom). Triangle (3 walls) and square (4 walls) place the
 // field inside the canvas with a small margin; every wall carries its own
 // paddle in the 3/4-paddle modes.
-// Side length for the equal-sided 3/4-paddle fields (tasks 91/92): the play
-// area's short dimension (the canvas is 800×500, so H − 2·margin). The square
-// is side×side; the triangle is equilateral with this side. Both are centered
-// on the ball's spawn point (W/2, H/2) so the walls surround the center evenly.
-const EQUAL_SIDE = H - 2 * PADDLE_MARGIN;
+// The canvas is a square (800×800, task 96). The classic 2-paddle rectangle
+// stays WIDER than it is tall (width = W, height = RECT_H) and is centered
+// vertically, so it sits as a horizontal band in the middle of the canvas; the
+// extra vertical space is there for the 3/4-paddle fields to use. The square
+// fills the whole canvas (side = W − 2·margin); the equilateral triangle is
+// sized to the width (see TRI_SIDE below) so its apex just reaches the right
+// margin. All shapes stay centered on the ball's spawn point (W/2, H/2).
+// Classic rectangle: full canvas width, fixed height, centered (task 96).
+const RECT_H = 500;
+const RECT_TOP = (H - RECT_H) / 2;
+// Square: side = the inset canvas dimension (square canvas, so W = H).
+const EQUAL_SIDE = W - 2 * PADDLE_MARGIN;
+// Triangle: the same side as the square would overshoot the right edge of the
+// canvas (the apex reaches W/2 + side·√3/3 > W − margin), so fit it to the
+// width: apex at W − margin gives side = (W/2 − margin)·√3 (task 96). The
+// triangle grows taller than the square's inset (side·√3/2 ≈ 0.866·W) and is
+// centered on the spawn point, which fits the 800×800 canvas.
+const TRI_SIDE = (W / 2 - PADDLE_MARGIN) * Math.sqrt(3);
 const FIELD_SHAPES = {
   rectangle: [
     { wall: 0, edge: "left" },
@@ -246,26 +259,29 @@ const FIELD_SHAPES = {
     { wall: 2, edge: "top" },
     { wall: 3, edge: "bottom" },
   ],
-  // Triangle (task 92): a true equilateral triangle — all three sides equal
-  // (side = EQUAL_SIDE, the same inset as the square) and centered on the
-  // ball's spawn point (W/2, H/2) so the three walls surround the center
-  // evenly. The base is the vertical wall (wall 0, the classic human side),
-  // offset left of center by EQUAL_SIDE·√3/6; the two equal slants meet at
-  // the right apex, offset right of center by EQUAL_SIDE·√3/3 (which puts the
-  // centroid — where the ball spawns — at the field center).
+  // Triangle (task 92 / 96): a true equilateral triangle — all three sides
+  // equal (side = TRI_SIDE, sized to the width so the apex reaches the right
+  // margin) and centered on the ball's spawn point (W/2, H/2) so the three
+  // walls surround the center evenly. The base is the vertical wall (wall 0,
+  // the classic human side), offset left of center by TRI_SIDE·√3/6; the two
+  // equal slants meet at the right apex (W − PADDLE_MARGIN, H/2), offset
+  // right of center by TRI_SIDE·√3/3 (which puts the centroid — where the
+  // ball spawns — at the field center). The base spans H/2 ± TRI_SIDE/2
+  // (half the base length), keeping all three sides equal to TRI_SIDE.
   triangle: [
-    { wall: 0, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, by: H - PADDLE_MARGIN },
-    { wall: 1, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
-    { wall: 2, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
+    { wall: 0, ax: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, ay: H / 2 - TRI_SIDE / 2, bx: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, by: H / 2 + TRI_SIDE / 2 },
+    { wall: 1, ax: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, ay: H / 2 - TRI_SIDE / 2, bx: W - PADDLE_MARGIN, by: H / 2 },
+    { wall: 2, ax: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, ay: H / 2 + TRI_SIDE / 2, bx: W - PADDLE_MARGIN, by: H / 2 },
   ],
   // Square (task 91): a true square — all four sides equal (side =
-  // EQUAL_SIDE), centered on the ball's spawn point. Wall ids 0..3 =
-  // left/top/right/bottom so the classic left/right paddles stay on 0/1.
+  // EQUAL_SIDE), centered on the ball's spawn point. On the square canvas it
+  // fills the canvas with the standard inset. Wall ids 0..3 = left/top/right/
+  // bottom so the classic left/right paddles stay on 0/1.
   square: [
-    { wall: 0, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
-    { wall: 1, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: PADDLE_MARGIN },
-    { wall: 2, ax: W / 2 + EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
-    { wall: 3, ax: W / 2 - EQUAL_SIDE / 2, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
+    { wall: 0, ax: PADDLE_MARGIN, ay: PADDLE_MARGIN, bx: PADDLE_MARGIN, by: H - PADDLE_MARGIN },
+    { wall: 1, ax: PADDLE_MARGIN, ay: PADDLE_MARGIN, bx: W - PADDLE_MARGIN, by: PADDLE_MARGIN },
+    { wall: 2, ax: W - PADDLE_MARGIN, ay: PADDLE_MARGIN, bx: W - PADDLE_MARGIN, by: H - PADDLE_MARGIN },
+    { wall: 3, ax: PADDLE_MARGIN, ay: H - PADDLE_MARGIN, bx: W - PADDLE_MARGIN, by: H - PADDLE_MARGIN },
   ],
 };
 
@@ -301,11 +317,14 @@ function applyModeShape(shapeId) {
 // Default segment geometry per edge name, so a wall can be described
 // compactly as { wall, edge }. Slanted walls (task 52) pass explicit
 // { wall, ax, ay, bx, by } instead.
+// The default rectangle's edges — the full canvas width, the fixed height
+// RECT_H, and the vertical centering (task 96): the band runs RECT_TOP to
+// RECT_TOP + RECT_H.
 const RECT_EDGES = {
-  left:   { ax: PADDLE_MARGIN,     ay: 0,   bx: PADDLE_MARGIN,     by: H },
-  right:  { ax: W - PADDLE_MARGIN, ay: 0,   bx: W - PADDLE_MARGIN, by: H },
-  top:    { ax: 0,                 ay: 0,   bx: W,                 by: 0 },
-  bottom: { ax: 0,                 ay: H,   bx: W,                 by: H },
+  left:   { ax: PADDLE_MARGIN,     ay: RECT_TOP, bx: PADDLE_MARGIN,     by: RECT_TOP + RECT_H },
+  right:  { ax: W - PADDLE_MARGIN, ay: RECT_TOP, bx: W - PADDLE_MARGIN, by: RECT_TOP + RECT_H },
+  top:    { ax: 0,                 ay: RECT_TOP, bx: W,                 by: RECT_TOP },
+  bottom: { ax: 0,                 ay: RECT_TOP + RECT_H, bx: W,        by: RECT_TOP + RECT_H },
 };
 
 // Build a wall object from a definition ({ wall, edge } for the default
@@ -672,16 +691,26 @@ function canvasY(clientY) {
   return (clientY - rect.top) * (canvas.height / rect.height);
 }
 
+function canvasX(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  return (clientX - rect.left) * (canvas.width / rect.width);
+}
+
+let mouseX = null;
 let mouseY = null;
 
 canvas.addEventListener("mousemove", (e) => {
+  mouseX = canvasX(e.clientX);
   mouseY = canvasY(e.clientY);
 });
 
 canvas.addEventListener(
   "touchmove",
   (e) => {
-    if (e.touches.length > 0) mouseY = canvasY(e.touches[0].clientY);
+    if (e.touches.length > 0) {
+      mouseX = canvasX(e.touches[0].clientX);
+      mouseY = canvasY(e.touches[0].clientY);
+    }
     e.preventDefault();
   },
   { passive: false }
@@ -848,11 +877,14 @@ function updateHumanPaddle(p, dt) {
   } else if (p.input.down) {
     const d = PADDLE_SPEED * dt;
     p.off += d; p.voff = d;
-  } else if (p === mousePaddle() && mouseY !== null) {
-    // Mouse control: for the vertical walls that use the mouse (the classic
-    // left/right, and the left wall of the 3/4-pad shapes) the along-wall
-    // offset is the canvas y, so the paddle eases toward the pointer.
-    const targetOff = mouseY;
+  } else if (p === mousePaddle() && mouseY !== null && mouseX !== null) {
+    // Mouse control: project the pointer onto the paddle's wall (the along-wall
+    // scalar), so it eases toward the pointer on any wall orientation (task 96
+    // — the rectangle walls are offset from the canvas origin, and the 3/4-pad
+    // walls can be slanted). For the classic vertical left wall this is just
+    // canvasY minus the wall's a-point y.
+    const w = p.ref;
+    const targetOff = w ? (mouseX - w.ax) * w.dx + (mouseY - w.ay) * w.dy : mouseY;
     p.off += (targetOff - p.off) * Math.min(1, 0.35 * dt);
     p.voff = (targetOff - p.off) * 0.35;
   } else {
@@ -1100,8 +1132,8 @@ function draw() {
     ctx.lineWidth = 2;
     ctx.setLineDash([10, 12]);
     ctx.beginPath();
-    ctx.moveTo(W / 2, 0);
-    ctx.lineTo(W / 2, H);
+    ctx.moveTo(W / 2, RECT_TOP);
+    ctx.lineTo(W / 2, RECT_TOP + RECT_H);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.strokeStyle = "rgba(85, 85, 255, 0.12)";

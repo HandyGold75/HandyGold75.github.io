@@ -50,8 +50,8 @@ function elById(id) { if (!els[id]) els[id] = makeEl(); return els[id]; }
 
 const canvas = elById("game");
 canvas.width = 800;
-canvas.height = 500;
-canvas.getBoundingClientRect = () => ({ top: 0, height: 500 });
+canvas.height = 800; // task 96: the canvas is a square
+canvas.getBoundingClientRect = () => ({ top: 0, left: 0, width: 800, height: 800 });
 canvas.getContext = () => ctxStub;
 
 const keydownHandlers = [];
@@ -261,7 +261,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // A human hit arms EVERY CPU paddle (both get a reaction delay + aim error).
   st().mode = "playing";
   api.ball.x = 300; api.ball.y = 200; api.ball.vx = -8; api.ball.vy = 0; api.ball.spin = 0;
-  setY(sl()[0], 200); // human right in front of the ball
+  setY(sl()[0], 50); // human right in front of the ball (off = ballY − wall top = 200 − 150)
   pump(34); // the ball (8 px/frame from x=300) crosses the human paddle -> hit
   check("3-paddle: human hit sent the ball right", api.ball.vx > 0);
   check("3-paddle: both CPUs have a reaction delay now", sl()[1].reactTimer > 0 && sl()[2].reactTimer > 0);
@@ -303,7 +303,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   st().mode = "playing";
   setY(sl()[2], 45); // park the wall-1 CPU so only the human paddle can be hit
   api.ball.x = 770; api.ball.y = 300; api.ball.vx = 8; api.ball.vy = 0;
-  setY(sl()[3], 290);
+  setY(sl()[3], 150); // wall-1 human in front of the ball (off = 300 − 150)
   pump(1);
   check("4-paddle: wall-1 human hit armed the wall-0 CPU (reactTimer set)", sl()[1].reactTimer > 0);
 }
@@ -325,10 +325,10 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // off their full face (the normal top/bottom bounce, now via the registry).
   st().scores = [0, 0];
   st().mode = "playing";
-  api.ball.x = 400; api.ball.y = 12; api.ball.vx = 0; api.ball.vy = -10; api.ball.spin = 0;
+  api.ball.x = 400; api.ball.y = 160; api.ball.vx = 0; api.ball.vy = -10; api.ball.spin = 0; // just inside the top wall (y=150)
   pump(1);
   check("stationary top wall: ball bouncing up bounces off (vy reversed)", api.ball.vy > 0 && st().mode === "playing");
-  api.ball.y = 488; api.ball.vy = 10;
+  api.ball.y = 640; api.ball.vy = 10; // just inside the bottom wall (y=650)
   pump(1);
   check("stationary bottom wall: ball bouncing down bounces off (vy reversed)", api.ball.vy < 0 && st().mode === "playing");
 
@@ -377,9 +377,9 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
 
   api.setMode("tri3"); // triangle (3-pad)
   let tw = api.walls();
-  const TBASE = 464;
+  const TBASE = (800 / 2 - 18) * Math.sqrt(3); // = TRI_SIDE (task 96: the triangle is sized to the width)
   check("shape: triangle — 3 walls (wall 0 = base, 1 & 2 = slants)", tw.length === 3 && tw[0].wall === 0 && tw[1].wall === 1 && tw[2].wall === 2);
-  check("shape: triangle — all three sides equal (side = 464), base vertical, slants 60° (dy component ±0.5)",
+  check("shape: triangle — all three sides equal (side = TRI_SIDE), base vertical, slants 60° (dy component ±0.5)",
     near(tw[0].len, TBASE) && near(tw[1].len, TBASE) && near(tw[2].len, TBASE) &&
     near(Math.abs(tw[0].dy), 1) && near(Math.abs(tw[1].dy), 0.5) && near(Math.abs(tw[2].dy), 0.5));
   check("shape: triangle — the base normal points LEFT (out of the field, away from the interior)",
@@ -405,7 +405,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   st().mode = "playing";
   // Ball well inside the triangle, aimed up toward the upper slant. It reaches
   // the slant's full face mid-pump and must bounce — not exit.
-  api.ball.x = 440; api.ball.y = 150; api.ball.vx = 0; api.ball.vy = -6; api.ball.spin = 0;
+  api.ball.x = 440; api.ball.y = 260; api.ball.vx = 0; api.ball.vy = -6; api.ball.spin = 0;
   pump(10); // the ball reaches the slant face mid-pump (the base/lower paddles are far away)
   const wantUp = reflected(0, -6, tw[1]);
   check("slanted wall: a ball aimed at the upper slant reflects (stays in play, no score)", st().mode === "playing" && st().scores[1] === 0);
@@ -421,7 +421,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.setMode("slantbounce2");
   tw = api.walls();
   st().mode = "playing";
-  api.ball.x = 440; api.ball.y = 350; api.ball.vx = 0; api.ball.vy = 6; api.ball.spin = 0;
+  api.ball.x = 440; api.ball.y = 560; api.ball.vx = 0; api.ball.vy = 6; api.ball.spin = 0;
   pump(10); // the ball reaches the lower slant face mid-pump
   const wantLo = reflected(0, 6, tw[2]);
   check("slanted wall (lower slant): reflection matches v - 2(v.n)n", near(api.ball.vx, wantLo.x, 0.01) && near(api.ball.vy, wantLo.y, 0.01));
@@ -465,7 +465,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // -- The square: same generic physics on 4 walls, N-wall scoring --
   api.setMode("sq4");
   let qw = api.walls();
-  check("shape: square — 4 walls, all sides = 464 (a true square)", qw.length === 4 && qw.every((w) => near(w.len, 464)));
+  check("shape: square — 4 walls, all sides = 764 (a true square that fills the 800×800 canvas)", qw.length === 4 && qw.every((w) => near(w.len, 764)));
   check("shape: square — normals point out (left -x, top -y, right +x, bottom +y)",
     near(qw[0].nx, -1) && near(qw[1].ny, -1) && near(qw[2].nx, 1) && near(qw[3].ny, 1));
   // A miss through the top wall (wall 1) scores the bottom (wall 3): the exact
@@ -534,9 +534,9 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("3-pad: triangle field, three walls", api.walls().length === 3);
   // Task 91: all three sides equal (a true equilateral triangle).
   check("3-pad: equilateral — all three sides equal", (() => { const l = api.walls().map((w) => Math.hypot(w.bx - w.ax, w.by - w.ay)); return Math.max(...l) - Math.min(...l) < 0.01; })());
-  // Task 92: the field is centered on the ball's spawn point (400, 250), so the
+  // Task 92: the field is centered on the ball's spawn point (400, 400), so the
   // walls go around the center evenly — the triangle's centroid is the spawn.
-  check("3-pad: centroid is the ball's spawn point (400, 250)", (() => { const ws = api.walls(); const cx = ws.reduce((s, w) => s + (w.ax + w.bx) / 2, 0) / ws.length; const cy = ws.reduce((s, w) => s + (w.ay + w.by) / 2, 0) / ws.length; return Math.abs(cx - 400) < 0.01 && Math.abs(cy - 250) < 0.01; })());
+  check("3-pad: centroid is the ball's spawn point (400, 400)", (() => { const ws = api.walls(); const cx = ws.reduce((s, w) => s + (w.ax + w.bx) / 2, 0) / ws.length; const cy = ws.reduce((s, w) => s + (w.ay + w.by) / 2, 0) / ws.length; return Math.abs(cx - 400) < 0.01 && Math.abs(cy - 400) < 0.01; })());
   check("3-pad: one human + two CPUs", humanCount() === 1 && cpuCount() === 2);
   check("3-pad: scoreboard three blocks (You / CPU / CPU 2)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2");
 
@@ -546,8 +546,8 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // Task 91: all four sides equal and the diagonals equal — a true square,
   // not just an equal-sided rhombus.
   check("4-pad: square — all four sides equal", (() => { const l = api.walls().map((w) => Math.hypot(w.bx - w.ax, w.by - w.ay)); return Math.max(...l) - Math.min(...l) < 0.01; })());
-  // Task 92: the square is centered on the ball's spawn point (400, 250).
-  check("4-pad: centroid is the ball's spawn point (400, 250)", (() => { const ws = api.walls(); const cx = ws.reduce((s, w) => s + (w.ax + w.bx) / 2, 0) / ws.length; const cy = ws.reduce((s, w) => s + (w.ay + w.by) / 2, 0) / ws.length; return Math.abs(cx - 400) < 0.01 && Math.abs(cy - 250) < 0.01; })());
+  // Task 92: the square is centered on the ball's spawn point (400, 400).
+  check("4-pad: centroid is the ball's spawn point (400, 400)", (() => { const ws = api.walls(); const cx = ws.reduce((s, w) => s + (w.ax + w.bx) / 2, 0) / ws.length; const cy = ws.reduce((s, w) => s + (w.ay + w.by) / 2, 0) / ws.length; return Math.abs(cx - 400) < 0.01 && Math.abs(cy - 400) < 0.01; })());
   check("4-pad: square — diagonals equal (right angles)", (() => { const ws = api.walls(); const mid = (w) => [(w.ax + w.bx) / 2, (w.ay + w.by) / 2]; const m0 = mid(ws[0]), m2 = mid(ws[2]), m1 = mid(ws[1]), m3 = mid(ws[3]); return Math.abs(Math.hypot(m2[0] - m0[0], m2[1] - m0[1]) - Math.hypot(m3[0] - m1[0], m3[1] - m1[1])) < 0.01; })());
   check("4-pad: one human + three CPUs", humanCount() === 1 && cpuCount() === 3);
   check("4-pad: scoreboard four blocks (You / CPU / CPU 2 / CPU 3)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2" && label("score-label-3") === "CPU 3");
@@ -585,7 +585,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   for (let i = 0; i < 60; i++) {
     st().mode = "playing";
     st().scores = [0, 0];
-    api.ball.x = 30; api.ball.y = 250; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0; // left -> hits human
+    api.ball.x = 30; api.ball.y = 400; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0; // left -> hits human
     setY(sl()[0], 250); // human paddle right in front of the ball -> hit this frame
     cpu.reactTimer = 0; cpu.strategy = null;
     pump(1);
@@ -606,7 +606,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   for (let i = 0; i < 10; i++) {
     st().mode = "playing";
     st().scores = [0, 0];
-    api.ball.x = 30; api.ball.y = 250; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0;
+    api.ball.x = 30; api.ball.y = 400; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0;
     setY(sl()[0], 250);
     cpuE.reactTimer = 0; cpuE.strategy = null;
     pump(1);
@@ -621,7 +621,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   const cpuH = sl()[1];
   st().mode = "playing";
   st().scores = [0, 0];
-  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
+  api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
   cpuH.reactTimer = 0; cpuH.error = 0;
   cpuH.strategy = { type: "edge", side: 1 };
   cpuH.off = 285; // 10 short of the edge point: it settles onto it
@@ -633,7 +633,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // commit (295) — the ball is still ~60 frames away, so no contact yet.
   st().mode = "playing";
   st().scores = [0, 0];
-  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
+  api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
   cpuH.reactTimer = 0; cpuH.error = 0;
   cpuH.strategy = { type: "flick", side: 1 };
   cpuH.off = 315; // 10 short of the led point: it settles onto it
@@ -649,7 +649,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   const cpuT = sl()[1];
   st().mode = "playing";
   st().scores = [0, 0];
-  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = -1; api.ball.spin = 0; // crossing wall 1 at ≈186
+  api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = -1; api.ball.spin = 0; // after 40 frames the ball's off is 210 (it tracks the ball's current position)
   cpuT.reactTimer = 0; cpuT.error = 0;
   cpuT.strategy = null;
   cpuT.off = 250; // parked at the wall midpoint
@@ -667,7 +667,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   const cpuX = sl()[1];
   st().mode = "playing";
   st().scores = [0, 0];
-  api.ball.x = 400; api.ball.y = 250; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
+  api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
   cpuX.reactTimer = 0; cpuX.error = 0;
   cpuX.strategy = { type: "edge", side: 1 };
   cpuX.off = 295; // already parked at the edge point
@@ -696,7 +696,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // 100 frames (the old 0.96 decay had already faded it to zero by ~frame 80).
   st().mode = "playing";
   st().scores = [0, 0];
-  api.ball.x = 390; api.ball.y = 60; api.ball.vx = 1.5; api.ball.vy = 0; api.ball.spin = 2 * api.momentum.spinFactor;
+  api.ball.x = 390; api.ball.y = 210; api.ball.vx = 1.5; api.ball.vy = 0; api.ball.spin = 2 * api.momentum.spinFactor;
   pump(30);
   check("curve: a punch spin deflects noticeably (|vy| ≈ 2.7 after 30 frames, old constants ≈ 1.8)",
     st().mode === "playing" && Math.abs(api.ball.vy) > 2.5);

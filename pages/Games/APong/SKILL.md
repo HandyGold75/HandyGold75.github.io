@@ -37,8 +37,8 @@ number of walls are both dynamic** — 2 (rectangle, the classic layout), 3
   (active)** and the two horizontal walls (`wall 2` = top, `wall 3` = bottom)
   carry **nothing (stationary)** — the ball bounces off their full face. The
   3/4-paddle modes (task 52) switch the field to a **triangle** (3 walls,
-  all sides equal — an equilateral triangle with side = `EQUAL_SIDE` =
-  H − 2·PADDLE_MARGIN, apex-right) or a **square** (4 walls, all sides
+  all sides equal — an equilateral triangle with side = `TRI_SIDE`,
+  sized to the canvas width so its apex reaches the right margin) or a **square** (4 walls, all sides
   equal — a true square of side `EQUAL_SIDE`), with one paddle on every
   wall (task 91). Both shapes are centered on the ball's spawn point
   (W/2, H/2) so the walls go around the center evenly: the square spans
@@ -137,7 +137,7 @@ The theme selector and its four non-gold themes were removed (task 94): the game
 - Dashed center net + faint center-circle accent (radius 60).
 - Fading ball trail (last 14 positions, shrinking and alpha-faded).
 - Blinking ball during the serve countdown; hidden while paused/ready except the blink.
-- 800×500 internal canvas scaled responsively by CSS; all mouse/touch input goes through `canvasY()` (`getBoundingClientRect` + scale factor) — keep that conversion if the layout changes.
+- 800×800 (square) internal canvas scaled responsively by CSS (task 96); the 2-paddle rectangle field is an 800×500 band centered in it, and the 3/4-paddle fields use the full height. All mouse/touch input goes through `canvasX()`/`canvasY()` (`getBoundingClientRect` + scale factor) — keep that conversion if the layout changes.
 
 ## 7. Frame loop
 
