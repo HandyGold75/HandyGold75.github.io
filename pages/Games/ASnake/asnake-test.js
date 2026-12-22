@@ -102,7 +102,7 @@ let st = api.state();
 check("phase 'playing' after start", st.phase === "playing");
 check("single local player '0'", Object.keys(st.players).length === 1 && !!st.players["0"]);
 check("head at center (40,20)", st.players["0"].crd[0] === 40 && st.players["0"].crd[1] === 20);
-check("start peas present", st.peas.length === 2);
+check("start peas present (fixed at 3)", st.peas.length === 3);
 check("fresh snake has no tail", st.players["0"].tail.length === 0);
 
 // --- 2: eat -> grow exactly 1, pea consumed, +1 lit ---

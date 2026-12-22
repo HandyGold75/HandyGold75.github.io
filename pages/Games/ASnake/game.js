@@ -11,24 +11,24 @@
   var TPS = 30;                    // base logic rate (the Go default); effectiveTps() may lift it (task 71)
   var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
   var PLUS_ONE_SECONDS = 1;        // the "+1" indicator lifetime (Go: PlusOneDelay = 1 s); converted to ticks per effective TPS
+  var START_PEAS = 3;               // peas present at the start of every game (fixed; was a user option)
   var DEFAULTS = {
     speed: 5,          // snake steps per second (cells/s; task 71)
     spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks); float, 0.1-60
     spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
-    spawnCount: 2,     // peas present at start (Go: PeaStartCount)
     field: 80          // field width in cells; the height is always width / 2 (2:1)
   };
   // per-option clamps (task 70): the toolbar inputs, the change handler and the
   // localStorage load all enforce the same min/max
   var OPTION_MINMAX = {
     speed: [1, 100], spawnDelay: [0.1, 60], spawnLimit: [1, 1000],
-    spawnCount: [1, 1000], field: [20, 1000]
+    field: [20, 1000]
   };
   var STORE_KEY = "hg75_asnake_settings";
   var SAVE_KEY = "hg75_asnake_save";
   var DIRS = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
   var DIR_ANTI = { up: "down", right: "left", down: "up", left: "right" };
-  var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "spawnCount", "field"];
+  var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "field"];
 
   // ---------- settings (persisted; speed/spawnDelay apply live, the rest at start) ----------
   function loadSettings() {
@@ -36,7 +36,6 @@
       speed: DEFAULTS.speed,
       spawnDelay: DEFAULTS.spawnDelay,
       spawnLimit: DEFAULTS.spawnLimit,
-      spawnCount: DEFAULTS.spawnCount,
       field: DEFAULTS.field
     };
     try {
@@ -126,8 +125,7 @@
     resetGame();
     state.phase = "playing";
     state.startTime = performance.now();
-    var n = Math.max(1, settings.spawnCount); // 0 means "no start peas" (Go allows 0)
-    for (var i = 0; i < n; i++) spawnPea();
+    for (var i = 0; i < START_PEAS; i++) spawnPea();
     hideOverlay();
     clearSave(); // a new game replaces any saved one (task 64)
   }
@@ -569,7 +567,6 @@
     el["set-speed"] = document.getElementById("set-speed");
     el["set-spawnDelay"] = document.getElementById("set-spawn-delay");
     el["set-spawnLimit"] = document.getElementById("set-spawn-limit");
-    el["set-spawnCount"] = document.getElementById("set-spawn-count");
     el["set-field"] = document.getElementById("set-field");
 
     wireForm();
