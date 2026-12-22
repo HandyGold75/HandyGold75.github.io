@@ -517,6 +517,14 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // VS = all paddles human, otherwise 1 human + the rest CPU).
   const gen = ["cpu-3", "cpu-4"].every((p) => ["medium", "hard", "expert"].every((d) => !!api.modes[p + "-" + d]));
   check("all six generated cpu-<n>-<difficulty> modes registered", gen);
+  // Their labels are "<base shape> · <difficulty>" (the game-over overlay uses
+  // them) — a regression check: the label once read from the base KEY string
+  // ("tri3"), not the base MODE, so it rendered "undefined · Easy".
+  check("generated cpu modes carry a real label (base shape + difficulty, no 'undefined')",
+    ["cpu-3", "cpu-4"].every((p) => ["medium", "hard", "expert"].every((d) => {
+      const l = (api.modes[p + "-" + d].label || "").split("\u00b7");
+      return l.length === 2 && l[0].trim() === (p === "cpu-3" ? "3-pad" : "4-pad") && l[1].trim() !== "undefined" && !l[1].includes("undefined");
+    })));
 
   // The selector logic (Mode × Paddles -> mode key), exactly as the page's
   // <select> handlers use it: 2 paddles -> the classic keys, VS -> the all-

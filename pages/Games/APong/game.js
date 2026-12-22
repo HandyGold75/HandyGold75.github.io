@@ -418,7 +418,7 @@ for (const base of ["medium", "hard", "expert"]) {
     const key = "cpu-" + count + "-" + base;
     if (MODES[key]) continue;
     const def = Object.assign({}, MODES[PADDLE_BASE[count]]);
-    def.label = PADDLE_BASE[count].label + " \u00b7 " + MODES[base].label;
+    def.label = MODES[PADDLE_BASE[count]].label + " \u00b7 " + MODES[base].label;
     const cpuScheme = MODES[base].slots[1].schemes[0];
     def.slots = [Object.assign({}, MODES[base].slots[0])];
     for (let w = 1; w < count; w++) def.slots.push({ schemes: [cpuScheme], wall: w });
