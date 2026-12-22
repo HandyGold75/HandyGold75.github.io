@@ -128,19 +128,9 @@ Base (2-pad) modes:
 - **CPU logic off** — with no CPU slot there's no reaction delay, aim error, or rally ramp; the `human` preset's only live field is `ballSpeed` (6.5, same as "Medium"), used as the mode's serve speed.
 - **Scoreboard/overlay** — labels swap to "Player 1" / "Player 2" and game-over titles become "PLAYER 1 WINS!" / "PLAYER 2 WINS!" (both `pointScored` and the `applyMode` game-over refresh).
 
-## 5. Theme selector (`#theme`)
+## 5. Color scheme (fixed, former "gold" theme)
 
-`applyTheme()` writes CSS custom properties onto `<html>` — `--bg`, `--surface`, `--border`, `--text`, `--muted`, `--accent`, `--btn-text`, `--overlay` — and `style.css` consumes them.
-
-| Theme | Accent |
-|---|---|
-| midnight | cyan `#4cc9f0` |
-| classic | near-black on light gray |
-| ember | orange `#ff7a3c` on dark brown |
-| ocean | teal `#2dd4bf` on dark blue |
-| gold | gold `#fbdf56` text / blue `#55f` accent on `#111` (**default**; palette from handygold75.com) |
-
-Note: themes restyle the page/overlay only. The field, paddles and ball in `draw()` use fixed colors — field bg `#111`, net `#88b`, paddles `#bff`, ball/trail `#55f` (the gold theme, §5).
+The theme selector and its four non-gold themes were removed (task 94): the game now has a single fixed color scheme, the old **gold** default (palette from handygold75.com, §4.7 of the root SKILL.md). The scheme is defined once as CSS custom properties on `#game` in `style.css` (`--bg`, `--surface`, `--border`, `--text`, `--muted`, `--accent`, `--btn-text`, `--overlay`) and is what used to be the gold theme's `THEMES` entry. The field, paddles and ball in `draw()` also use fixed colors that match it — field bg `#111`, net `#88b`, paddles `#bff`, ball/trail `#55f`.
 
 ## 6. Rendering (Canvas 2D)
 
@@ -161,7 +151,6 @@ Note: themes restyle the page/overlay only. The field, paddles and ball in `draw
 - `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay — the curve: task 87 set `spinFactor` 0.06 and `decay` 0.98).
 - `SCHEMES` table (control schemes: key mappings + CPU brains) and `MODES` table (modes = lists of `{schemes, wall}` slots).
 - `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter` and `strategyChance` — the hard/expert strategy roll, task 84).
-- `THEMES` table (palette colors).
 
 ## 9. Run / verify
 

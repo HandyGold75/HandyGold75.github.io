@@ -1,9 +1,9 @@
 /* ---------- APong (pages/Games/APong/) — Another game of Pong ----------
    The game's styles are scoped to #game (the canvas) so they cannot leak
-   into the shared site styles (docs/style.css), and vice versa. The default
-   theme ("gold") sets the variables on #game; a chosen theme sets them
-   inline on <html> (see applyTheme in game.js), which takes precedence.
-   The gold palette matches the site's default color scheme (root SKILL.md §2 / §4.7).
+   into the shared site styles (docs/style.css), and vice versa. The game's
+   color scheme (the former "gold" theme, task 94) sets the variables on
+   #game; it matches the site's default color scheme
+   (root SKILL.md §2 / §4.7).
 #game {
   --bg: #111111;
   --surface: #222222;
@@ -16,7 +16,7 @@
 }
 
 /* the game lives inside the site's .content panel (#222); the wrap is the
-   themed "game screen" inside it - the theme changes this area */
+   fixed-color "game screen" inside it */
 .game-wrap {
   width: min(800px, 100%);
   margin: 0 auto;

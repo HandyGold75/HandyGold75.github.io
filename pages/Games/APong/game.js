@@ -11,7 +11,6 @@ const scoreboardEl = document.getElementById("scoreboard");
 const controlsHintEl = document.getElementById("controls-hint");
 const difficultySelect = document.getElementById("difficulty");
 const paddleSelect = document.getElementById("paddles");
-const themeSelect = document.getElementById("theme");
 
 const W = canvas.width;
 const H = canvas.height;
@@ -1070,32 +1069,6 @@ function updateBall(dt) {
   }
 }
 
-// ---------- Themes ----------
-// Themes style everything *around* the field (page background, surfaces,
-// text, buttons, overlay). The field, paddles and ball keep their fixed
-// colors in draw() — re-theming those is a separate task.
-const THEMES = {
-  midnight: { bg: "#0b0e14", surface: "#11151f", border: "#232a3a", text: "#e8ecf4", muted: "#8b94a8", accent: "#4cc9f0", btnText: "#04121a", overlay: "rgba(7, 9, 14, 0.72)" },
-  classic: { bg: "#f4f4f4", surface: "#ffffff", border: "#c9c9c9", text: "#161616", muted: "#6b6b6b", accent: "#111111", btnText: "#ffffff", overlay: "rgba(255, 255, 255, 0.78)" },
-  ember: { bg: "#170f0d", surface: "#221512", border: "#3d2a22", text: "#f6e9df", muted: "#b08e79", accent: "#ff7a3c", btnText: "#211007", overlay: "rgba(20, 12, 10, 0.75)" },
-  ocean: { bg: "#071018", surface: "#0d1a24", border: "#1e3446", text: "#d9edf5", muted: "#7fa3b5", accent: "#2dd4bf", btnText: "#04211c", overlay: "rgba(4, 14, 20, 0.78)" },
-  gold: { bg: "#111111", surface: "#222222", border: "#333333", text: "#fbdf56", muted: "#8888bb", accent: "#5555ff", btnText: "#111111", overlay: "rgba(10, 10, 10, 0.78)" },
-};
-
-function applyTheme(name) {
-  const t = THEMES[name];
-  if (!t) return;
-  const rootStyle = document.documentElement.style;
-  rootStyle.setProperty("--bg", t.bg);
-  rootStyle.setProperty("--surface", t.surface);
-  rootStyle.setProperty("--border", t.border);
-  rootStyle.setProperty("--text", t.text);
-  rootStyle.setProperty("--muted", t.muted);
-  rootStyle.setProperty("--accent", t.accent);
-  rootStyle.setProperty("--btn-text", t.btnText);
-  rootStyle.setProperty("--overlay", t.overlay);
-}
-
 // ---------- Render ----------
 function draw() {
   ctx.clearRect(0, 0, W, H);
@@ -1202,7 +1175,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// ---------- Mode / paddle-count / theme controls ----------
+// ---------- Mode / paddle-count controls ----------
 // Blur after a change so arrow keys go to the paddles, not back to the
 // dropdown (a focused <select> would otherwise change the mode on ↑/↓). The
 // Mode and Paddles selectors combine via computeModeKey (task 82).
@@ -1217,13 +1190,8 @@ paddleSelect.addEventListener("change", () => {
   applyMode(computeModeKey(difficultySelect.value, count));
   paddleSelect.blur();
 });
-themeSelect.addEventListener("change", () => {
-  applyTheme(themeSelect.value);
-  themeSelect.blur();
-});
 
 applyMode("medium");
-applyTheme("gold");
 
 resetGame();
 requestAnimationFrame(frame);
