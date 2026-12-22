@@ -26,10 +26,6 @@
       var catDiv = document.createElement("div");
       catDiv.className = "cat game_cat";
 
-      var h2 = document.createElement("h2");
-      h2.textContent = cat;
-      catDiv.appendChild(h2);
-
       var grid = document.createElement("div");
       grid.className = "cat_links games";
       cats[cat].forEach(function (g) {

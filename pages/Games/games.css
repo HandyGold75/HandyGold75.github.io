@@ -36,13 +36,3 @@
   margin: 0;
   padding: 0 8px;
 }
-/* the games-page category header ("Arcade") is not clickable, so it gets no
-   hover effect - unlike the links page, where the h2 toggles the category
-   below it and therefore keeps its hover style */
-.game_cat > h2,
-.game_cat > h2:hover,
-.game_cat > h2:active {
-  cursor: default;
-  color: #55f;
-  background: #202020;
-}
