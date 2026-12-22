@@ -22,17 +22,18 @@
 // No access token ever leaves this page except to api.spotify.com /
 // accounts.spotify.com (both HTTPS). The page never logs it anywhere.
 //
-// TODO(owner): paste your app's Client ID into CLIENT_ID below (it is public
-// and safe in a static page). Then register the redirect URIs in the Spotify
-// developer dashboard (see SKILL.md 4.4): this page's URL plus the local
-// testing ones.
+// The Client ID below is the real one for this site (owner-provided, task 85
+//). It is public and safe in a static page. The redirect URIs are registered
+// in the Spotify developer dashboard (see SKILL.md 4.4): this page's URL plus
+// the local testing ones.
 
 (function () {
   // ---- config ----
   // Spotify app Client ID (from https://developer.spotify.com/dashboard).
-  // A 32-character hex string. Until it is filled in, the page shows a
-  // "waiting for client id" notice instead of a broken login link.
-  var CLIENT_ID = "PASTE_YOUR_SPOTIFY_CLIENT_ID";
+  // It is public and safe to ship in a static page (no secret is involved in
+  // the PKCE flow). The page renders a "waiting for client id" notice while
+  // this is still a placeholder, so the site never shows a broken login link.
+  var CLIENT_ID = "5f3d31d94a8c4526a0c9c656235c4385";
   // Scopes for the whole widget (display + controls, SKILL.md 4.4). Auth
   // only needs the first two; keep the rest so the next tasks don't
   // re-authorize the user.

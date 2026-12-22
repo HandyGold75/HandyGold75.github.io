@@ -5,8 +5,8 @@
 // window.__spotify dev hook and the DOM the file builds.
 //
 // Run: node spotify-test.js
-// (only the generated _test_spotify_real.js fixture is git-ignored;
-// this harness is part of the tree, like the games' *-test.js files.)
+// (the two generated _test_spotify_*.js fixtures are git-ignored; this
+// harness is part of the tree, like the games' *-test.js files.)
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -23,6 +23,17 @@ async function ticks(n) { for (let i = 0; i < (n || 6); i++) await tick(); }
 
 // base64url of a Buffer (for expected SHA-256 challenge values)
 function b64u(buf) { return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+
+// Build a git-ignored copy of the real spotify.js with a specific CLIENT_ID,
+// so the suite tests both the real-id and the placeholder code paths without
+// depending on whatever ID is currently committed.
+function genFixture(clientIdValue) {
+  const src = fs.readFileSync(path.join(__dirname, "spotify.js"), "utf8");
+  const patched = src.replace(/var CLIENT_ID = "[^"]*";/, 'var CLIENT_ID = "' + clientIdValue + '";');
+  const name = clientIdValue === "PASTE_YOUR_SPOTIFY_CLIENT_ID" ? "_test_spotify_placeholder.js" : "_test_spotify_real.js";
+  fs.writeFileSync(path.join(__dirname, name), patched);
+  return name;
+}
 
 // ---------------------------------------------------------------- element stub
 function makeEl(tag) {
@@ -189,11 +200,14 @@ function sandbox(opts) {
 // ---------------------------------------------------------------- run
 (async function main() {
   console.log("== Spotify auth deterministic tests (real spotify.js) ==");
+  // generate the two fixtures from the real spotify.js (git-ignored)
+  const realFixture = genFixture("test");
+  const placeholderFixture = genFixture("PASTE_YOUR_SPOTIFY_CLIENT_ID");
 
   // ---- 1: placeholder CLIENT_ID -> "waiting" notice, no connect button ----
   {
     fresh();
-    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "spotify.js" });
+    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: placeholderFixture });
     s.document._domReady();
     await ticks();
     check("placeholder: widget shows waiting notice",
@@ -205,7 +219,7 @@ function sandbox(opts) {
   // ---- 2: fresh load with real client id -> Connect button ----
   {
     fresh();
-    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.document._domReady();
     await ticks();
     check("fresh: Connect Spotify button rendered", !!findBtn((c) => c.textContent === "Connect Spotify"));
@@ -216,7 +230,7 @@ function sandbox(opts) {
   // ---- 3: startAuth builds the correct authorize URL + stores PKCE state ----
   {
     fresh();
-    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.document._domReady();
     await ticks();
     findBtn((c) => c.textContent === "Connect Spotify").click(); // -> startAuth()
@@ -245,7 +259,7 @@ function sandbox(opts) {
       { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" } },   // /v1/me (exchange callback)
       { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" } }    // /v1/me (render confirm)
     );
-    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     // seed a pending PKCE state as startAuth would
     s.storage.setItem("hg75_spotify_pkce", JSON.stringify({ verifier: "VER1", state: "STATE1" }));
     s.location.search = "?code=CODE1&state=STATE1";
@@ -273,7 +287,7 @@ function sandbox(opts) {
   // ---- 5: callback state mismatch -> rejected, no exchange ----
   {
     fresh();
-    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_pkce", JSON.stringify({ verifier: "VER1", state: "STATE1" }));
     s.location.search = "?code=CODE1&state=EVIL";
     s.document._domReady();
@@ -287,7 +301,7 @@ function sandbox(opts) {
   // ---- 6: callback error=access_denied -> idle notice + connect again ----
   {
     fresh();
-    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.location.search = "?error=access_denied";
     s.document._domReady();
     await ticks();
@@ -302,7 +316,7 @@ function sandbox(opts) {
     fresh();
     const f = makeFetch();
     f.queue.push({ status: 200, body: { display_name: "HandyGold75", product: "premium" } });
-    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
     s.storage.setItem("hg75_spotify_profile", JSON.stringify({ name: "HandyGold75", product: "premium", avatar: null }));
     s.document._domReady();
@@ -321,7 +335,7 @@ function sandbox(opts) {
       { status: 200, body: { access_token: "AT2", refresh_token: "RT2", expires_in: 3600 } }, // refresh
       { status: 200, body: { display_name: "HandyGold75", product: "free" } }                 // /v1/me
     );
-    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "OLD", refresh: "RT0", expires: Date.now() - 1000 }));
     s.document._domReady();
     await ticks();
@@ -342,7 +356,7 @@ function sandbox(opts) {
       { status: 200, body: { display_name: "HandyGold75" } },                                    // /v1/me retry
       { status: 200, body: { display_name: "HandyGold75" } }                                      // /v1/me render confirm
     );
-    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATX", refresh: "RTX", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
@@ -361,7 +375,7 @@ function sandbox(opts) {
       { status: 400, body: { error: "invalid_grant", error_description: "Refresh token expired" } },
       { status: 401, body: {} } // second /v1/me attempt (retry loop)
     );
-    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATX", refresh: "RTX", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
@@ -376,7 +390,7 @@ function sandbox(opts) {
     fresh();
     const f = makeFetch();
     f.queue.push({ status: 200, body: { display_name: "HandyGold75" } });
-    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: "_test_spotify_real.js" });
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
     s.storage.setItem("hg75_spotify_profile", JSON.stringify({ name: "HandyGold75" }));
     s.document._domReady();
