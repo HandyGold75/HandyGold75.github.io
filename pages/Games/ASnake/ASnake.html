@@ -42,21 +42,21 @@
           <input type="number" id="set-spawn-delay" class="toolbar-number" min="0.1" max="60" step="0.1" value="5">
           <label class="select-label" for="set-spawn-limit">Pea cap</label>
           <input type="number" id="set-spawn-limit" class="toolbar-number" min="1" max="1000" value="4">
-          <label class="select-label" for="set-field">Field</label>
-          <input type="number" id="set-field" class="toolbar-number" min="20" max="1000" step="4" value="80">
-          <span class="toolbar-hint">field sets the width (height = width / 2)</span>
+          <label class="select-label" for="set-field">Field size</label>
+          <input type="number" id="set-field" class="toolbar-number" min="20" max="1000" value="80">
+          <span class="toolbar-hint">field size sets width and height equally (square field)</span>
         </div>
 
         <div class="statsbar" id="statsbar">
           <span class="stat"><span class="stat-label">Time</span> <span id="stat-time">00:00:00.000</span></span>
           <span class="stat"><span class="stat-label">Length</span> <span id="stat-length">1</span></span>
-          <span class="stat"><span class="stat-label">Size</span> <span id="stat-size">78x38</span></span>
+          <span class="stat"><span class="stat-label">Size</span> <span id="stat-size">78x78</span></span>
           <span class="stat"><span class="stat-label">FPS</span> <span id="stat-fps">0</span></span>
           <span class="stat"><span class="stat-label">TPS</span> <span id="stat-tps">30</span></span>
         </div>
 
         <div class="canvas-shell">
-          <canvas id="game" width="960" height="480"></canvas>
+          <canvas id="game" width="960" height="960"></canvas>
           <div class="overlay" id="overlay">
             <div class="overlay-content">
               <h2 class="overlay-title" id="overlay-title">ASNAKE</h2>

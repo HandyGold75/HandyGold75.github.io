@@ -7,16 +7,16 @@
 
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
-  var GRID_W = 80, GRID_H = 40;   // cells; 2:1 like the terminal (2 chars per cell)
+  var GRID_W = 80, GRID_H = 80;   // cells; square - syncFieldSize() makes both equal to the field size
   var TPS = 30;                    // base logic rate (the Go default); effectiveTps() may lift it (task 71)
-  var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
+  var CELL = 12;                   // canvas px per cell -> 960x960 at the default field size of 80
   var PLUS_ONE_SECONDS = 1;        // the "+1" indicator lifetime (Go: PlusOneDelay = 1 s); converted to ticks per effective TPS
   var START_PEAS = 3;               // peas present at the start of every game (fixed; was a user option)
   var DEFAULTS = {
     speed: 5,          // snake steps per second (cells/s; task 71)
     spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks); float, 0.1-60
     spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
-    field: 80          // field width in cells; the height is always width / 2 (2:1)
+    field: 80          // field size in cells; the field is square (width = height)
   };
   // per-option clamps (task 70): the toolbar inputs, the change handler and the
   // localStorage load all enforce the same min/max
@@ -46,9 +46,6 @@
           // the pea rate is a float (task 70); everything else is an integer
           var v = k === "spawnDelay" ? parseFloat(p[k]) : parseInt(p[k], 10);
           if (!isFinite(v)) return;
-          if (k === "field") {
-            v = Math.round(v / 4) * 4;   // keep the 2:1 height an integer (width / 2)
-          }
           var mm = OPTION_MINMAX[k];     // clamp to the option's min/max (task 70)
           if (v < mm[0]) v = mm[0];
           else if (v > mm[1]) v = mm[1];
@@ -79,15 +76,15 @@
     return Math.max(1, Math.round(PLUS_ONE_SECONDS * effectiveTps()));
   }
 
-  // the grid follows the field setting; applies the saved size on boot (task 63)
+  // the grid follows the field setting; applies the saved size on boot (task 63).
+  // the field is square: the size is the cell count of width AND height (task 97)
   function syncFieldSize() {
-    var w = settings.field;
-    if (w % 2) w--;              // even width -> integer 2:1 height
+    var s = settings.field;
     var mm = OPTION_MINMAX.field; // the field bounds live with the other options (task 70)
-    if (w < mm[0]) w = mm[0];
-    else if (w > mm[1]) w = mm[1];
-    GRID_W = w;
-    GRID_H = w / 2;
+    if (s < mm[0]) s = mm[0];
+    else if (s > mm[1]) s = mm[1];
+    GRID_W = s;
+    GRID_H = s;
   }
   syncFieldSize();
 
@@ -414,7 +411,7 @@
       // refreshed exactly when the measurement window recalculates them
       el.statLength.textContent = p.tail.length + 1; // length = tail + head (task 88)
       // the actual field size: the playable area inside the 1-cell border
-      // (a field setting of 20 snaps to a 20x10 grid, whose field is 18x8)
+      // (a field setting of 20 -> a 20x20 grid, whose field is 18x18)
       el.statSize.textContent = (GRID_W - 2) + "x" + (GRID_H - 2);
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
@@ -521,7 +518,6 @@
         var v = k === "spawnDelay" ? parseFloat(this.value) : parseInt(this.value, 10);
         if (k === "field") {
           if (!isFinite(v)) v = DEFAULTS.field;
-          v = Math.round(v / 4) * 4;   // steps of 4 keep the 2:1 height tidy
           if (v < mm[0]) v = mm[0];
           else if (v > mm[1]) v = mm[1];
           this.value = v;
