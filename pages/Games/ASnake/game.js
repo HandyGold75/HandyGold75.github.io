@@ -7,9 +7,9 @@
 
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
-  var GRID_W = 40, GRID_H = 40;   // cells; square - syncFieldSize() makes both equal to the field size
+  var GRID_W = 42, GRID_H = 42;   // cells; square - syncFieldSize() makes both field + the 1-cell wall
   var TPS = 30;                    // base logic rate (the Go default); effectiveTps() may lift it (task 71)
-  var CELL = 12;                   // canvas px per cell -> 480x480 at the default field size of 40
+  var CELL = 12;                   // canvas px per cell -> 504x504 at the default field size of 40
   var PLUS_ONE_SECONDS = 1;        // the "+1" indicator lifetime (Go: PlusOneDelay = 1 s); converted to ticks per effective TPS
   var START_PEAS = 3;               // peas present at the start of every game (fixed; was a user option)
   var DEFAULTS = {
@@ -77,14 +77,16 @@
   }
 
   // the grid follows the field setting; applies the saved size on boot (task 63).
-  // the field is square: the size is the cell count of width AND height (task 97)
+  // the field is square, and the field size is the PLAYABLE area: the grid is
+  // field + 2 in each dimension (the 1-cell border wall is outside the field
+  // and does not count for the size, Go parity: Screen.CurX/CurY)
   function syncFieldSize() {
     var s = settings.field;
     var mm = OPTION_MINMAX.field; // the field bounds live with the other options (task 70)
     if (s < mm[0]) s = mm[0];
     else if (s > mm[1]) s = mm[1];
-    GRID_W = s;
-    GRID_H = s;
+    GRID_W = s + 2;
+    GRID_H = s + 2;
   }
   syncFieldSize();
 
@@ -410,9 +412,9 @@
     if (recalced) {
       // refreshed exactly when the measurement window recalculates them
       el.statLength.textContent = p.tail.length + 1; // length = tail + head (task 88)
-      // the field size: the full grid (the border included), so a field-size
-      // setting of 80 reads 80x80 and the default 40 reads 40x40
-      el.statSize.textContent = GRID_W + "x" + GRID_H;
+      // the field size: the playable area (the 1-cell border excluded), so a
+      // field-size setting of 80 reads 80x80 and the default 40 reads 40x40
+      el.statSize.textContent = (GRID_W - 2) + "x" + (GRID_H - 2);
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
       el.statTps.classList[tpsShown < tpsWarnBelow() ? "add" : "remove"]("tps-warn"); // red when lagging (task 72)

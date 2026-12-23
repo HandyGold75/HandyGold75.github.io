@@ -58,7 +58,7 @@ dropped in task 97).
 | Start peas | (3, fixed) | peas present at start — a fixed constant `START_PEAS 3`, not a user option (the option was removed in task 95) |
 | TPS | 30 | base internal logic ticks per second (the Go default; the effective rate follows the speed slider — task 71) |
 | FPS | 60 | render rate (or lock render to TPS) |
-| Field size | 40 | field size in cells (10–1000, no snapping); the field is **square** — width and height both equal the size (task 97) |
+| Field size | 40 | field size in cells (10–1000, no snapping); the field is **square** — width and height both equal the size, which is the **playable** area; the 1-cell border wall is outside it and does not count (task 97) |
 
 **Multiplayer** is deliberately *not* implemented yet (plan in §7). The
 original is server-authoritative over TCP pools (see §3); the web version
@@ -112,10 +112,12 @@ on each change; clients render state, send `dir\n`.
   game logic, one IIFE), `style.css` (scoped to `.asnake-wrap`),
   `asnake-test.js` (node test harness, not shipped logic). No other files.
 - **Grid:** adjustable via the toolbar *Field size* control (task 63, made
-  square in task 97): a single value = the cell count of width **and** height
-  (the field is 1:1, no snapping to intervals), 10–1000; default `40` at
-  12 px/cell (480×480 canvas). Border cells = wall; the 1-cell border is
-  decorative (the snake wraps at the wall).
+  square in task 97): a single value = the playable cell count of width **and**
+  height (the field is 1:1, no snapping to intervals), 10–1000; default `40`
+  at 12 px/cell (the grid is field + the 1-cell wall → 42×42, a 504×504
+  canvas). The field size is the **playable** area — the 1-cell border wall is
+  outside the field and does not count for it (Go parity: `Screen.CurX/CurY`
+  is the playable area, the walls sit beyond it).
 - **Theme:** the site's default color scheme (root `SKILL.md` §4.7; APong's
   gold is the reference) — `#111` bg, `#222` panels, `#55f` accent,
   `#fbdf56` peas/headings AND the stats-bar & toolbar value text (APong's `--text`; no mint light-blue), `#88b` muted, white snake, green `+1`.
@@ -161,8 +163,8 @@ on each change; clients render state, send `dir\n`.
   keeps one decimal).
 - **Stats bar:** mirror of the original: `Time  Length  Size  FPS  TPS` as a
   thin bar above the canvas. `Length` = tail + head (the peas eaten + 1,
-  task 88); `Size` = the full grid in `WxH` (the 1-cell border included — a
-  field size of 80 reads `80x80`, the default 40 reads `40x40`). Both FPS and TPS are
+  task 88); `Size` = the playable area in `WxH` (the 1-cell border excluded —
+  a field size of 80 reads `80x80`, the default 40 reads `40x40`). Both FPS and TPS are
   **measured** (frames redrawn / ticks run in a rolling 250 ms window,
   task 65) — the TPS slot used to just print the constant 30 (it now
   measures the *effective* rate, which can exceed 30). The TPS value turns
@@ -187,7 +189,8 @@ All in `game.js` top (constants): base `TPS 30` (the *effective* rate is
 Count` option was removed in task 95), plus `OPTION_MINMAX` — the per-option
 min/max (task 70): Speed 1–100, spawnDelay a float 0.1–60, spawnLimit 1–1000,
 field 10–1000. The field entry also drives `syncFieldSize` (default 40; the
-field is square, width = height, task 97 — see §4).
+field is square, width = height, and is the playable area — the grid is
+field + 2, task 97 — see §4).
 
 ## 6. Run / verify
 
