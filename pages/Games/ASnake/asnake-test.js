@@ -68,6 +68,15 @@ if (!api) { console.log("FAIL: dev hook missing"); process.exit(1); }
 // run the real DOMContentLoaded init
 document._domReady();
 
+// The field's default is now 40 (task 97 follow-up), but the field-geometry
+// tests below were written for the 80x80 field, so run them on that size
+// (each test that changes the field restores to 80 at the end).
+{
+  const _f = els["set-field"];
+  _f.value = "80";
+  _f.listeners["change"].forEach(f => f.call(_f));
+}
+
 // ---- drive the real rAF loop ----
 function pump(ms, step) {
   // 34ms frames -> each frame carries exactly one 33.33ms tick (deterministic)
@@ -101,21 +110,21 @@ api.start();
 let st = api.state();
 check("phase 'playing' after start", st.phase === "playing");
 check("single local player '0'", Object.keys(st.players).length === 1 && !!st.players["0"]);
-check("head at center (40,20)", st.players["0"].crd[0] === 40 && st.players["0"].crd[1] === 20);
-check("start peas present", st.peas.length === 2);
+check("head at center (41,41)", st.players["0"].crd[0] === 41 && st.players["0"].crd[1] === 41);
+check("start peas present (fixed at 3)", st.peas.length === 3);
 check("fresh snake has no tail", st.players["0"].tail.length === 0);
 
 // --- 2: eat -> grow exactly 1, pea consumed, +1 lit ---
-st.peas = st.peas.filter(p => p[1] !== 20);   // clear any start peas on the snake's row
-st.peas.push([41, 20]);                       // pea directly in front
+st.peas = st.peas.filter(p => p[1] !== 41);   // clear any start peas on the snake's row
+st.peas.push([42, 41]);                       // pea directly in front
 st.players["0"].dir = "right";
 st.players["0"].curDir = "right";
 pump(230);                                     // speed 5 -> 1 cell per 6 ticks -> 1 move in ~200ms
 st = api.state();
-check("pea consumed", !st.peas.some(p => p[0] === 41 && p[1] === 20));
-check("head at (41,20)", st.players["0"].crd[0] === 41 && st.players["0"].crd[1] === 20);
+check("pea consumed", !st.peas.some(p => p[0] === 42 && p[1] === 41));
+check("head at (42,41)", st.players["0"].crd[0] === 42 && st.players["0"].crd[1] === 41);
 check("grew by exactly 1", st.players["0"].tail.length === 1);
-check("old head kept as first tail cell", st.players["0"].tail[0][0] === 40 && st.players["0"].tail[0][1] === 20);
+check("old head kept as first tail cell", st.players["0"].tail[0][0] === 41 && st.players["0"].tail[0][1] === 41);
 check("+1 indicator lit after eating", st.plusOneTicks > 0);
 
 // --- 3: +1 decays after ~1 s ---
@@ -126,7 +135,7 @@ check("+1 cleared after ~1s", st.plusOneTicks === 0);
 // --- 4: 180-degree reversal blocked via the real keydown handler ---
 api.start();
 st = api.state();
-st.players["0"].tail.push([39, 20]);          // a tail so the guard engages
+st.players["0"].tail.push([40, 41]);          // a tail so the guard engages
 key("KeyA");                                   // left = reverse of curDir 'right'
 st = api.state();
 check("180-deg reversal blocked (dir stays right)", st.players["0"].dir === "right");
@@ -137,20 +146,20 @@ check("90-deg turn allowed (dir up)", st.players["0"].dir === "up");
 // --- 5: self-collision -> game over, head snaps back ---
 api.start();
 st = api.state();
-st.players["0"].crd = [40, 20];
+st.players["0"].crd = [41, 41];
 st.players["0"].dir = "right";
 st.players["0"].curDir = "right";
-st.players["0"].tail = [[41, 20], [42, 20], [43, 20]];  // own body in front
+st.players["0"].tail = [[42, 41], [43, 41], [44, 41]];  // own body in front
 pump(300);                                     // one movement step
 st = api.state();
 check("self-collision sets isGameOver", st.players["0"].isGameOver === true);
 check("phase 'over'", st.phase === "over");
-check("head snapped back to (40,20) on death", st.players["0"].crd[0] === 40 && st.players["0"].crd[1] === 20);
+check("head snapped back to (41,41) on death", st.players["0"].crd[0] === 41 && st.players["0"].crd[1] === 41);
 
 // --- 6: wrap through the right wall ---
 api.start();
 st = api.state();
-st.players["0"].crd = [78, 20];               // rightmost playable column
+st.players["0"].crd = [80, 41];               // rightmost playable column
 st.players["0"].dir = "right";
 st.players["0"].curDir = "right";
 pump(300);
@@ -166,7 +175,7 @@ st.players["0"].dir = "up";
 st.players["0"].curDir = "up";
 pump(300);
 st = api.state();
-check("wraps top wall -> row 38 (innermost top row)", st.players["0"].crd[1] === 38);
+check("wraps top wall -> row 80 (innermost top row)", st.players["0"].crd[1] === 80);
 
 // --- 8: pea spawn limit respected ---
 api.start();
@@ -203,19 +212,19 @@ pump(1500);
 st = api.state();
 check("+1 fully cleared by the time the loop would stop", st.plusOneTicks === 0);
 
-// --- 10: adjustable field size (task 63) ---
+// --- 10: adjustable field size (task 63) - square, no snapping to intervals (task 97) ---
 const fieldEl = els["set-field"];
-fieldEl.value = "40";
+fieldEl.value = "43";   // not a multiple of 4 -> proves the old /4 snap is gone
 fieldEl.listeners["change"].forEach(f => f.call(fieldEl));
-check("field snaps to a multiple of 4", parseInt(fieldEl.value, 10) === 40);
-check("settings.field updated", api.settings().field === 40);
-check("canvas resized to 40x20 (480x240)", els["game"].width === 480 && els["game"].height === 240);
+check("field is applied exactly (no snap to an interval)", parseInt(fieldEl.value, 10) === 43);
+check("settings.field updated", api.settings().field === 43);
+check("canvas resized to 45x45 (540x540)", els["game"].width === 540 && els["game"].height === 540);
 api.start();
 st = api.state();
-check("head starts at the new center (20,10)", st.players["0"].crd[0] === 20 && st.players["0"].crd[1] === 10);
-check("peas spawn inside the smaller field", st.peas.every(p => p[0] > 0 && p[0] < 39 && p[1] > 0 && p[1] < 19));
+check("head starts at the new center (22,22)", st.players["0"].crd[0] === 22 && st.players["0"].crd[1] === 22);
+check("peas spawn inside the field", st.peas.every(p => p[0] > 0 && p[0] < 44 && p[1] > 0 && p[1] < 44));
 
-// restore the default field for any later run in the same session
+// restore the standard test field for any later run in the same session
 fieldEl.value = "80";
 fieldEl.listeners["change"].forEach(f => f.call(fieldEl));
 
@@ -296,24 +305,24 @@ setSpeed(5);
 api.start();
 pump(1030, 20);
 st = api.state();
-check("speed 5 -> exactly 5 moves in 1 s (x 45)", st.players["0"].crd[0] === 45);
+check("speed 5 -> exactly 5 moves in 1 s (x 46)", st.players["0"].crd[0] === 46);
 
 setSpeed(20);   // was 15/s before task 71 (round(30/20) -> 1 move per 2 ticks)
 api.start();
 pump(1030, 20);
 st = api.state();
-check("speed 20 -> exactly 20 moves in 1 s (x 60)", st.players["0"].crd[0] === 60);
+check("speed 20 -> exactly 20 moves in 1 s (x 61)", st.players["0"].crd[0] === 61);
 
 setSpeed(7);    // not a divisor of TPS: the fractional cadence stays exact
 api.start();
 pump(1030, 20);
 st = api.state();
-check("speed 7 -> exactly 7 moves in 1 s (x 47)", st.players["0"].crd[0] === 47);
+check("speed 7 -> exactly 7 moves in 1 s (x 48)", st.players["0"].crd[0] === 48);
 
 setSpeed(35);   // above the base TPS: the effective TPS follows the slider
 api.start();
 st = api.state();
-st.players["0"].crd = [5, 20];  // start near the left wall: 50 moves fit without wrapping
+st.players["0"].crd = [5, 41];  // start near the left wall: 50 moves fit without wrapping
 pump(400, 20);   // let the rolling stat windows settle at the new rate
 pump(1040, 20);  // 1440 ms at 35 tps -> exactly 50 ticks -> 50 moves
 st = api.state();
@@ -327,6 +336,49 @@ const saved = JSON.parse(localStorage.getItem("hg75_asnake_save"));
 check("moveAccum is serialized in the save slot", typeof saved.players["0"].moveAccum === "number");
 api.restore();
 check("restored player has a numeric moveAccum", typeof api.state().players["0"].moveAccum === "number");
+
+// --- 14: the stats bar and the game-over screen show LENGTH (tail + 1),
+// not the pea count (task 88) ---
+api.start();
+st = api.state();
+st.peas = [];                                 // no peas, so no accidental growth
+st.players["0"].tail = [[40, 41], [39, 41]];  // a length-3 snake (head + 2)
+pump(400);                                    // at least one stat window recalculation
+st = api.state();
+check("stats bar shows the length (tail + 1 = 3)", parseInt(els["stat-length"].textContent, 10) === 3);
+// a length-1 snake reads 1 (the head)
+api.start();
+st = api.state();
+st.peas = [];
+st.players["0"].tail = [];
+pump(400);
+check("a fresh snake has length 1 (the head)", parseInt(els["stat-length"].textContent, 10) === 1);
+// the game-over screen carries the same +1
+api.start();
+st = api.state();
+st.peas = [];
+st.players["0"].crd = [41, 41];
+st.players["0"].dir = "right";
+st.players["0"].curDir = "right";
+st.players["0"].tail = [[42, 41], [43, 41], [44, 41]];  // tail 3 -> length 4
+pump(300);                                     // collides -> over
+st = api.state();
+check("game over reached (length test)", st.phase === "over");
+check("game-over screen shows the length (tail + 1 = 4)", els["overlay-text"].innerHTML.indexOf("Length 4") === 0);
+
+// --- 15: the Size stat shows the actual playable area, not the requested
+// field (the 1-cell border is excluded; task 89) ---
+const sizeField = els["set-field"];
+sizeField.value = "20";
+sizeField.listeners["change"].forEach(f => f.call(sizeField));
+api.start();
+pump(400);                                    // at least one stat window recalculation
+check("field 20 displays the size 20x20", els["stat-size"].textContent === "20x20");
+sizeField.value = "80";
+sizeField.listeners["change"].forEach(f => f.call(sizeField));
+api.start();
+pump(400);
+check("field 80 displays the size 80x80", els["stat-size"].textContent === "80x80");
 
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

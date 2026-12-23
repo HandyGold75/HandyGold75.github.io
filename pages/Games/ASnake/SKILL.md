@@ -20,8 +20,9 @@ starting on it, and leave it in progress until it's done or handed off.
 A reimplementation of the terminal game **ASnake**
 (https://github.com/HandyGold75/ASnake, Go + ANSI escapes) as a browser
 game. The original renders a cell grid of characters (`██` blocks, 2 chars
-per cell wide); the web version renders the same grid on a canvas, 1 cell per
-square (2:1 aspect ratio kept from the terminal: `cols = 2 × rows` feel).
+per cell wide); the web version renders the same grid on a canvas, 1 cell per square,
+on a **square** field (`width = height` — the terminal's 2:1 aspect was
+dropped in task 97).
 
 **Gameplay (keep parity with the original):**
 - One snake (single player for now). The head starts in the center, moving
@@ -54,10 +55,10 @@ square (2:1 aspect ratio kept from the terminal: `cols = 2 × rows` feel).
 | Speed (PlayerSpeed) | 5 | snake cells per second (linear, 1–100; task 71) |
 | Spawn Delay | 5 | seconds between pea spawns (×TPS ticks) |
 | Spawn Limit | 3 (Go menu; 4 in NewGame) | max peas on the field at once |
-| Spawn Count | 1 (Go menu; 2 in NewGame) | peas present at start |
+| Start peas | (3, fixed) | peas present at start — a fixed constant `START_PEAS 3`, not a user option (the option was removed in task 95) |
 | TPS | 30 | base internal logic ticks per second (the Go default; the effective rate follows the speed slider — task 71) |
 | FPS | 60 | render rate (or lock render to TPS) |
-| Field | 80 | field width in cells (20–1000, snapped to multiples of 4); the height is always width / 2 — the 2:1 aspect is fixed |
+| Field size | 40 | field size in cells (10–1000, no snapping); the field is **square** — width and height both equal the size, which is the **playable** area; the 1-cell border wall is outside it and does not count (task 97) |
 
 **Multiplayer** is deliberately *not* implemented yet (plan in §7). The
 original is server-authoritative over TCP pools (see §3); the web version
@@ -110,10 +111,13 @@ on each change; clients render state, send `dir\n`.
 - **Files:** `ASnake.html` (entry, site skeleton + nav), `game.js` (all
   game logic, one IIFE), `style.css` (scoped to `.asnake-wrap`),
   `asnake-test.js` (node test harness, not shipped logic). No other files.
-- **Grid:** adjustable via the toolbar *Field* control (task 63): width in
-  cells, 20–1000, snapped to multiples of 4, height always width / 2 (the 2:1
-  terminal aspect is fixed); default `80 × 40` at 12 px/cell (960×480 canvas,
-  crisp 2:1). Border cells = wall; playable area is the inner rectangle.
+- **Grid:** adjustable via the toolbar *Field size* control (task 63, made
+  square in task 97): a single value = the playable cell count of width **and**
+  height (the field is 1:1, no snapping to intervals), 10–1000; default `40`
+  at 12 px/cell (the grid is field + the 1-cell wall → 42×42, a 504×504
+  canvas). The field size is the **playable** area — the 1-cell border wall is
+  outside the field and does not count for it (Go parity: `Screen.CurX/CurY`
+  is the playable area, the walls sit beyond it).
 - **Theme:** the site's default color scheme (root `SKILL.md` §4.7; APong's
   gold is the reference) — `#111` bg, `#222` panels, `#55f` accent,
   `#fbdf56` peas/headings AND the stats-bar & toolbar value text (APong's `--text`; no mint light-blue), `#88b` muted, white snake, green `+1`.
@@ -148,16 +152,19 @@ on each change; clients render state, send `dir\n`.
   size (out-of-bounds peas/tail cells are dropped, a head off a shrunken field
   is centered).
 - **Options UI:** toolbar (like APong): Speed, Spawn Delay ("pea rate"),
-  Spawn Limit ("pea cap"), Spawn Count ("start peas"), Field — speed & spawn
-  delay apply live, limit from the next spawn, count at the next start,
-  field at the next start (the canvas resizes immediately while on the ready
-  screen); persisted to `localStorage["hg75_asnake_settings"]` (site `hg75_`
-  prefix). Every value is clamped to its option bounds (task 70): Speed
-  1–100, Pea rate a **float** 0.1–60, Pea cap and Start peas 1–1000, Field
-  20–1000 — enforced by the inputs, the change handler and the load (stored
-  values are clamped too; the pea rate keeps one decimal).
-- **Stats bar:** mirror of the original: `Time  Peas (tail length)  Size
-  WxH  FPS  TPS` as a thin bar above the canvas. Both FPS and TPS are
+  Spawn Limit ("pea cap"), Field size — speed & spawn delay apply live, limit
+  from the next spawn, field size at the next start (the canvas resizes
+  immediately while on the ready screen); the starting pea count is a fixed
+  constant (`START_PEAS 3`), not an option (removed in task 95). Persisted to
+  `localStorage["hg75_asnake_settings"]` (site `hg75_` prefix). Every value is
+  clamped to its option bounds (task 70): Speed 1–100, Pea rate a **float**
+  0.1–60, Pea cap 1–1000, Field size 10–1000 — enforced by the inputs, the
+  change handler and the load (stored values are clamped too; the pea rate
+  keeps one decimal).
+- **Stats bar:** mirror of the original: `Time  Length  Size  FPS  TPS` as a
+  thin bar above the canvas. `Length` = tail + head (the peas eaten + 1,
+  task 88); `Size` = the playable area in `WxH` (the 1-cell border excluded —
+  a field size of 80 reads `80x80`, the default 40 reads `40x40`). Both FPS and TPS are
   **measured** (frames redrawn / ticks run in a rolling 250 ms window,
   task 65) — the TPS slot used to just print the constant 30 (it now
   measures the *effective* rate, which can exceed 30). The TPS value turns
@@ -176,16 +183,14 @@ on each change; clients render state, send `dir\n`.
 
 ## 5. Tunables
 
-All in `game.js` top (constants), mirroring the Go defaults (with the task-71
-web additions): base `TPS 30` (the *effective* rate is `max(30, speed)`,
-see §4), `FPS 60`, `PLAYER_SPEED 5` (cells/sec),
-`SPAWN_DELAY 5`, `SPAWN_LIMIT 4`, `SPAWN_COUNT 2`
-(choose the Go *defaults* of NewGame, which are what a fresh singleplayer
-game actually runs; the menu defaults 3/1 are what the menu pre-fills),
-plus `OPTION_MINMAX` — the per-option min/max (task 70): Speed 1–100,
-spawnDelay a float 0.1–60, spawnLimit/spawnCount 1–1000, field 20–1000.
-The field entry also drives `syncFieldSize` (default 80, height = width / 2,
-see §4).
+All in `game.js` top (constants): base `TPS 30` (the *effective* rate is
+`max(30, speed)`, see §4), `FPS 60`, `PLAYER_SPEED 5` (cells/sec),
+`SPAWN_DELAY 5`, `SPAWN_LIMIT 4`, and a fixed `START_PEAS 3` (the `Spawn
+Count` option was removed in task 95), plus `OPTION_MINMAX` — the per-option
+min/max (task 70): Speed 1–100, spawnDelay a float 0.1–60, spawnLimit 1–1000,
+field 10–1000. The field entry also drives `syncFieldSize` (default 40; the
+field is square, width = height, and is the playable area — the grid is
+field + 2, task 97 — see §4).
 
 ## 6. Run / verify
 

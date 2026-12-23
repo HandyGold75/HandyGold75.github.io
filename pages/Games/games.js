@@ -26,23 +26,26 @@
       var catDiv = document.createElement("div");
       catDiv.className = "cat game_cat";
 
-      var h2 = document.createElement("h2");
-      h2.textContent = cat;
-      catDiv.appendChild(h2);
-
       var grid = document.createElement("div");
       grid.className = "cat_links games";
       cats[cat].forEach(function (g) {
         var wrap = document.createElement("div");
         wrap.className = "game";
 
+        // clickable sub-header (styled like the links-page category h2)
+        // that opens the game's own page
+        var title = document.createElement("h2");
+        title.className = "game-title";
         var link = document.createElement("a");
         link.href = g.folder + "/" + g.entry;
         link.textContent = g.name;
-        wrap.appendChild(link);
+        title.appendChild(link);
+        wrap.appendChild(title);
 
+        // short description under the sub-header
         if (g.text) {
           var txt = document.createElement("p");
+          txt.className = "game-desc";
           txt.textContent = g.text;
           wrap.appendChild(txt);
         }

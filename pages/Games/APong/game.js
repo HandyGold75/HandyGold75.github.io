@@ -11,7 +11,6 @@ const scoreboardEl = document.getElementById("scoreboard");
 const controlsHintEl = document.getElementById("controls-hint");
 const difficultySelect = document.getElementById("difficulty");
 const paddleSelect = document.getElementById("paddles");
-const themeSelect = document.getElementById("theme");
 
 const W = canvas.width;
 const H = canvas.height;
@@ -79,10 +78,14 @@ const SCHEMES = {
 // ballSpeed: base speed for serves against this brain
 // ramp / speedCap: how much the CPU speeds up during long rallies
 // returnToCenter: does the CPU drift back to center while the ball moves away
+// strategyChance: the chance (per incoming ball, re-rolled on every hit) that
+// the CPU plays a special return instead of a plain one — "edge" = let the
+// ball land on the paddle's edge, "flick" = move just before the hit to punch
+// spin into it (task 84). The hard/expert brain rolls both.
 const DIFFICULTIES = {
   medium: { cpuSpeed: 3.4, reactFrames: 24, aimError: 0.25, ballSpeed: 5.5, ramp: 0.1, speedCap: 4.2, returnToCenter: false },
   hard: { cpuSpeed: 4.4, reactFrames: 12, aimError: 0.12, ballSpeed: 6.5, ramp: 0.15, speedCap: 5.2, returnToCenter: true },
-  expert: { cpuSpeed: 7.5, reactFrames: 3, aimError: 0.03, ballSpeed: 7.5, ramp: 0.2, speedCap: 7.5, returnToCenter: true },
+  expert: { cpuSpeed: 7.5, reactFrames: 3, aimError: 0.03, ballSpeed: 7.5, ramp: 0.2, speedCap: 7.5, returnToCenter: true, strategyChance: 0.45 },
   // "human" is local two-player ("VS"): the right paddle is driven by a
   // second human, so the CPU fields are unused — only ballSpeed (serve
   // speed) matters.
@@ -187,6 +190,9 @@ function makePaddle(wall) {
     cpuSpeed: 0,
     reactTimer: 0, // frames left until this CPU reacts to the last hit
     error: 0, // aim offset for the current rally (fraction of paddle height)
+    // per-point plan for the next incoming ball (task 84): { type: "edge" | "flick", side: 1 | -1 }
+    // or null for a plain return. Re-rolled on every opponent hit (paddleHit).
+    strategy: null,
   };
 }
 
@@ -213,6 +219,7 @@ function buildSlots() {
       p.cpuSpeed = DIFFICULTIES[p.preset].cpuSpeed;
       p.reactTimer = 0;
       p.error = 0;
+      p.strategy = null;
     }
     return p;
   });
@@ -221,17 +228,30 @@ function buildSlots() {
   rebuildKeyMap();
 }
 
-// ---------- Field shapes (task 52 / 81) ----------
+// ---------- Field shapes (task 52 / 81 / 96) ----------
 // The playfield takes one wall per paddle, except the 2-paddle modes which
 // keep the standard rectangle (wall 0 = left, wall 1 = right, plus the
 // stationary top/bottom). Triangle (3 walls) and square (4 walls) place the
 // field inside the canvas with a small margin; every wall carries its own
 // paddle in the 3/4-paddle modes.
-// Side length for the equal-sided 3/4-paddle fields (tasks 91/92): the play
-// area's short dimension (the canvas is 800×500, so H − 2·margin). The square
-// is side×side; the triangle is equilateral with this side. Both are centered
-// on the ball's spawn point (W/2, H/2) so the walls surround the center evenly.
-const EQUAL_SIDE = H - 2 * PADDLE_MARGIN;
+// The canvas is a square (800×800, task 96). The classic 2-paddle rectangle
+// stays WIDER than it is tall (width = W, height = RECT_H) and is centered
+// vertically, so it sits as a horizontal band in the middle of the canvas; the
+// extra vertical space is there for the 3/4-paddle fields to use. The square
+// fills the whole canvas (side = W − 2·margin); the equilateral triangle is
+// sized to the width (see TRI_SIDE below) so its apex just reaches the right
+// margin. All shapes stay centered on the ball's spawn point (W/2, H/2).
+// Classic rectangle: full canvas width, fixed height, centered (task 96).
+const RECT_H = 500;
+const RECT_TOP = (H - RECT_H) / 2;
+// Square: side = the inset canvas dimension (square canvas, so W = H).
+const EQUAL_SIDE = W - 2 * PADDLE_MARGIN;
+// Triangle: the same side as the square would overshoot the right edge of the
+// canvas (the apex reaches W/2 + side·√3/3 > W − margin), so fit it to the
+// width: apex at W − margin gives side = (W/2 − margin)·√3 (task 96). The
+// triangle grows taller than the square's inset (side·√3/2 ≈ 0.866·W) and is
+// centered on the spawn point, which fits the 800×800 canvas.
+const TRI_SIDE = (W / 2 - PADDLE_MARGIN) * Math.sqrt(3);
 const FIELD_SHAPES = {
   rectangle: [
     { wall: 0, edge: "left" },
@@ -239,26 +259,29 @@ const FIELD_SHAPES = {
     { wall: 2, edge: "top" },
     { wall: 3, edge: "bottom" },
   ],
-  // Triangle (task 92): a true equilateral triangle — all three sides equal
-  // (side = EQUAL_SIDE, the same inset as the square) and centered on the
-  // ball's spawn point (W/2, H/2) so the three walls surround the center
-  // evenly. The base is the vertical wall (wall 0, the classic human side),
-  // offset left of center by EQUAL_SIDE·√3/6; the two equal slants meet at
-  // the right apex, offset right of center by EQUAL_SIDE·√3/3 (which puts the
-  // centroid — where the ball spawns — at the field center).
+  // Triangle (task 92 / 96): a true equilateral triangle — all three sides
+  // equal (side = TRI_SIDE, sized to the width so the apex reaches the right
+  // margin) and centered on the ball's spawn point (W/2, H/2) so the three
+  // walls surround the center evenly. The base is the vertical wall (wall 0,
+  // the classic human side), offset left of center by TRI_SIDE·√3/6; the two
+  // equal slants meet at the right apex (W − PADDLE_MARGIN, H/2), offset
+  // right of center by TRI_SIDE·√3/3 (which puts the centroid — where the
+  // ball spawns — at the field center). The base spans H/2 ± TRI_SIDE/2
+  // (half the base length), keeping all three sides equal to TRI_SIDE.
   triangle: [
-    { wall: 0, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, by: H - PADDLE_MARGIN },
-    { wall: 1, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
-    { wall: 2, ax: W / 2 - EQUAL_SIDE * Math.sqrt(3) / 6, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE * Math.sqrt(3) / 3, by: H / 2 },
+    { wall: 0, ax: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, ay: H / 2 - TRI_SIDE / 2, bx: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, by: H / 2 + TRI_SIDE / 2 },
+    { wall: 1, ax: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, ay: H / 2 - TRI_SIDE / 2, bx: W - PADDLE_MARGIN, by: H / 2 },
+    { wall: 2, ax: W / 2 - TRI_SIDE * Math.sqrt(3) / 6, ay: H / 2 + TRI_SIDE / 2, bx: W - PADDLE_MARGIN, by: H / 2 },
   ],
   // Square (task 91): a true square — all four sides equal (side =
-  // EQUAL_SIDE), centered on the ball's spawn point. Wall ids 0..3 =
-  // left/top/right/bottom so the classic left/right paddles stay on 0/1.
+  // EQUAL_SIDE), centered on the ball's spawn point. On the square canvas it
+  // fills the canvas with the standard inset. Wall ids 0..3 = left/top/right/
+  // bottom so the classic left/right paddles stay on 0/1.
   square: [
-    { wall: 0, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 - EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
-    { wall: 1, ax: W / 2 - EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: PADDLE_MARGIN },
-    { wall: 2, ax: W / 2 + EQUAL_SIDE / 2, ay: PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
-    { wall: 3, ax: W / 2 - EQUAL_SIDE / 2, ay: H - PADDLE_MARGIN, bx: W / 2 + EQUAL_SIDE / 2, by: H - PADDLE_MARGIN },
+    { wall: 0, ax: PADDLE_MARGIN, ay: PADDLE_MARGIN, bx: PADDLE_MARGIN, by: H - PADDLE_MARGIN },
+    { wall: 1, ax: PADDLE_MARGIN, ay: PADDLE_MARGIN, bx: W - PADDLE_MARGIN, by: PADDLE_MARGIN },
+    { wall: 2, ax: W - PADDLE_MARGIN, ay: PADDLE_MARGIN, bx: W - PADDLE_MARGIN, by: H - PADDLE_MARGIN },
+    { wall: 3, ax: PADDLE_MARGIN, ay: H - PADDLE_MARGIN, bx: W - PADDLE_MARGIN, by: H - PADDLE_MARGIN },
   ],
 };
 
@@ -294,11 +317,14 @@ function applyModeShape(shapeId) {
 // Default segment geometry per edge name, so a wall can be described
 // compactly as { wall, edge }. Slanted walls (task 52) pass explicit
 // { wall, ax, ay, bx, by } instead.
+// The default rectangle's edges — the full canvas width, the fixed height
+// RECT_H, and the vertical centering (task 96): the band runs RECT_TOP to
+// RECT_TOP + RECT_H.
 const RECT_EDGES = {
-  left:   { ax: PADDLE_MARGIN,     ay: 0,   bx: PADDLE_MARGIN,     by: H },
-  right:  { ax: W - PADDLE_MARGIN, ay: 0,   bx: W - PADDLE_MARGIN, by: H },
-  top:    { ax: 0,                 ay: 0,   bx: W,                 by: 0 },
-  bottom: { ax: 0,                 ay: H,   bx: W,                 by: H },
+  left:   { ax: PADDLE_MARGIN,     ay: RECT_TOP, bx: PADDLE_MARGIN,     by: RECT_TOP + RECT_H },
+  right:  { ax: W - PADDLE_MARGIN, ay: RECT_TOP, bx: W - PADDLE_MARGIN, by: RECT_TOP + RECT_H },
+  top:    { ax: 0,                 ay: RECT_TOP, bx: W,                 by: RECT_TOP },
+  bottom: { ax: 0,                 ay: RECT_TOP + RECT_H, bx: W,        by: RECT_TOP + RECT_H },
 };
 
 // Build a wall object from a definition ({ wall, edge } for the default
@@ -392,7 +418,7 @@ for (const base of ["medium", "hard", "expert"]) {
     const key = "cpu-" + count + "-" + base;
     if (MODES[key]) continue;
     const def = Object.assign({}, MODES[PADDLE_BASE[count]]);
-    def.label = PADDLE_BASE[count].label + " \u00b7 " + MODES[base].label;
+    def.label = MODES[PADDLE_BASE[count]].label + " \u00b7 " + MODES[base].label;
     const cpuScheme = MODES[base].slots[1].schemes[0];
     def.slots = [Object.assign({}, MODES[base].slots[0])];
     for (let w = 1; w < count; w++) def.slots.push({ schemes: [cpuScheme], wall: w });
@@ -645,8 +671,11 @@ const ball = {
 // transfer: fraction turned into extra ball vy
 // maxPunch: hard cap on that extra vy, so extreme paddle velocities cannot
 //           be abused
-// spinFactor / decay: a small residual spin so the ball curves a bit in flight
-const MOMENTUM = { transfer: 0.22, maxPunch: 2.6, spinFactor: 0.05, decay: 0.96 };
+// spinFactor / decay: a residual spin so the ball curves in flight —
+// a bit stronger and much longer-lasting than the original (task 87): 0.06
+// per unit of punch (was 0.05), decaying 0.98 per frame (was 0.96, half-life
+// ~34 frames) so the curve now survives most of the flight (half-life ~90).
+const MOMENTUM = { transfer: 0.22, maxPunch: 2.6, spinFactor: 0.06, decay: 0.98 };
 
 function paddleDeltaAtHit(p) {
   return p.kind === "human" ? p.off - p.prevOff : p.voff;
@@ -662,16 +691,26 @@ function canvasY(clientY) {
   return (clientY - rect.top) * (canvas.height / rect.height);
 }
 
+function canvasX(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  return (clientX - rect.left) * (canvas.width / rect.width);
+}
+
+let mouseX = null;
 let mouseY = null;
 
 canvas.addEventListener("mousemove", (e) => {
+  mouseX = canvasX(e.clientX);
   mouseY = canvasY(e.clientY);
 });
 
 canvas.addEventListener(
   "touchmove",
   (e) => {
-    if (e.touches.length > 0) mouseY = canvasY(e.touches[0].clientY);
+    if (e.touches.length > 0) {
+      mouseX = canvasX(e.touches[0].clientX);
+      mouseY = canvasY(e.touches[0].clientY);
+    }
     e.preventDefault();
   },
   { passive: false }
@@ -793,15 +832,9 @@ function pointScored(winnerWall) {
     ball.vx = 0;
     ball.vy = 0;
     ball.spin = 0;
-    const coop = isCoopMode();
-    if (winner === 0 && !coop) recordWin(); // coop matches don't count as wins for cosmetics
-    let extra = "";
-    if (recentUnlocks.length) {
-      extra = "<br>\u2728 New item unlocked: " + recentUnlocks.splice(0).map((i) => i.name).join(", ");
-    }
     showOverlay(
       winTitle(winner),
-      `Final score ${state.scores[0]} – ${state.scores[1]}${extra}`,
+      `Final score ${state.scores[0]} – ${state.scores[1]}`,
       "Play again"
     );
   } else {
@@ -844,11 +877,14 @@ function updateHumanPaddle(p, dt) {
   } else if (p.input.down) {
     const d = PADDLE_SPEED * dt;
     p.off += d; p.voff = d;
-  } else if (p === mousePaddle() && mouseY !== null) {
-    // Mouse control: for the vertical walls that use the mouse (the classic
-    // left/right, and the left wall of the 3/4-pad shapes) the along-wall
-    // offset is the canvas y, so the paddle eases toward the pointer.
-    const targetOff = mouseY;
+  } else if (p === mousePaddle() && mouseY !== null && mouseX !== null) {
+    // Mouse control: project the pointer onto the paddle's wall (the along-wall
+    // scalar), so it eases toward the pointer on any wall orientation (task 96
+    // — the rectangle walls are offset from the canvas origin, and the 3/4-pad
+    // walls can be slanted). For the classic vertical left wall this is just
+    // canvasY minus the wall's a-point y.
+    const w = p.ref;
+    const targetOff = w ? (mouseX - w.ax) * w.dx + (mouseY - w.ay) * w.dy : mouseY;
     p.off += (targetOff - p.off) * Math.min(1, 0.35 * dt);
     p.voff = (targetOff - p.off) * 0.35;
   } else {
@@ -902,11 +938,48 @@ function updateCpuPaddle(p, dt) {
   // Presets with returnToCenter: true ("Medium"/"Hard"): track the ball when
   // it's coming, otherwise drift back to its wall's midpoint.
   let target = paddleWallHome(p);
+  let maxStep = p.cpuSpeed * dt;
   if (incoming) {
-    target = ballOffOnWall(p) + p.error * PADDLE_H;
+    // A plain return aims at the projected contact point plus the per-rally
+    // aim error. A strategy (task 84) retargets for a special return, both of
+    // which park the paddle offset from the projected landing spot so the
+    // ball lands on the paddle's edge (contact |s| ≈ PADDLE_H/2, the max
+    // deflection) — "edge" parks there and holds; "flick" keeps moving at
+    // contact so the paddle-momentum punch adds spin on top of the deflection.
+    const half = PADDLE_H / 2;
+    const lo = half, hi = w ? w.len - half : H - half;
+    const park = (v) => Math.max(lo, Math.min(hi, v));
+    if (p.strategy) {
+      // Where the ball will cross this wall (along-wall scalar).
+      // Frames until the ball crosses this wall's line (d0 is the signed
+      // distance, negative inside; incoming guarantees v.n > 0, so the ratio is
+      // positive). hitOff = where it lands, as the along-wall scalar.
+      const d0 = (ball.x - w.ax) * w.nx + (ball.y - w.ay) * w.ny;
+      const hitT = w ? Math.max(0, d0 / (-(ball.vx * w.nx + ball.vy * w.ny))) : 0;
+      // The ball's position when it crosses the wall, projected onto the wall's
+      // along-wall axis (its a-point is the origin of the along-wall scalar).
+      const hitX = ball.x + ball.vx * hitT;
+      const hitY = ball.y + ball.vy * hitT;
+      const hitOff = w ? (hitX - w.ax) * w.dx + (hitY - w.ay) * w.dy : ball.y;
+      const edgePoint = hitOff + p.strategy.side * half;
+      if (p.strategy.type === "flick") {
+        // Lead the edge point by as much as the paddle can travel before the
+        // ball arrives (capped): the paddle is still moving on contact, so the
+        // paddle-momentum punch adds spin to the already-deflected return.
+        const flickSpeed = p.cpuSpeed * 1.7;
+        const overshoot = Math.min(Math.max(0, hitT * flickSpeed - Math.abs(edgePoint - p.off)), 30);
+        target = park(edgePoint + p.strategy.side * overshoot);
+        maxStep = flickSpeed * dt;
+      } else {
+        target = park(edgePoint); // edge bounce: hold the paddle on the edge point
+      }
+    } else {
+      // Plain return (no strategy): aim at the ball's projected crossing point
+      // plus the per-rally aim error — the CPU's default tracking behavior.
+      target = ballOffOnWall(p) + p.error * PADDLE_H;
+    }
   }
   const diff = target - p.off;
-  const maxStep = p.cpuSpeed * dt;
   if (Math.abs(diff) > 4) {
     const step = Math.max(-maxStep, Math.min(maxStep, diff * 0.15 * dt + Math.sign(diff) * 0.4 * dt));
     p.off += Math.max(-maxStep, Math.min(maxStep, step));
@@ -956,6 +1029,20 @@ function paddleHit(p) {
     ball.spin *= 0.5;
   }
   state.rally++;
+
+  // Task 84: the next incoming ball gets a fresh plan for every CPU — usually
+  // a plain return, sometimes an edge bounce or a flick (random edge side), so
+  // a hard CPU randomly rotates between the three returns. Works in 3/4-pad
+  // modes too (any hit re-rolls the CPUs).
+  for (const c of slots) {
+    if (c.kind !== "cpu") continue;
+    const preset = DIFFICULTIES[c.preset];
+    if (!preset.strategyChance) continue;
+    const r = Math.random();
+    if (r < preset.strategyChance * 0.5) c.strategy = { type: "edge", side: Math.random() < 0.5 ? 1 : -1 };
+    else if (r < preset.strategyChance) c.strategy = { type: "flick", side: Math.random() < 0.5 ? 1 : -1 };
+    else c.strategy = null;
+  }
 
   if (p.kind === "human") {
     // Every CPU needs a moment before it starts tracking this return, and
@@ -1014,312 +1101,18 @@ function updateBall(dt) {
   }
 }
 
-// ---------- Themes ----------
-// Themes style everything *around* the field (page background, surfaces,
-// text, buttons, overlay). The field, paddles and ball keep their fixed
-// colors in draw() — re-theming those is a separate task.
-const THEMES = {
-  midnight: { bg: "#0b0e14", surface: "#11151f", border: "#232a3a", text: "#e8ecf4", muted: "#8b94a8", accent: "#4cc9f0", btnText: "#04121a", overlay: "rgba(7, 9, 14, 0.72)" },
-  classic: { bg: "#f4f4f4", surface: "#ffffff", border: "#c9c9c9", text: "#161616", muted: "#6b6b6b", accent: "#111111", btnText: "#ffffff", overlay: "rgba(255, 255, 255, 0.78)" },
-  ember: { bg: "#170f0d", surface: "#221512", border: "#3d2a22", text: "#f6e9df", muted: "#b08e79", accent: "#ff7a3c", btnText: "#211007", overlay: "rgba(20, 12, 10, 0.75)" },
-  ocean: { bg: "#071018", surface: "#0d1a24", border: "#1e3446", text: "#d9edf5", muted: "#7fa3b5", accent: "#2dd4bf", btnText: "#04211c", overlay: "rgba(4, 14, 20, 0.78)" },
-  gold: { bg: "#111111", surface: "#222222", border: "#333333", text: "#fbdf56", muted: "#8888bb", accent: "#5555ff", btnText: "#111111", overlay: "rgba(10, 10, 10, 0.78)" },
-};
-
-function applyTheme(name) {
-  const t = THEMES[name];
-  if (!t) return;
-  const rootStyle = document.documentElement.style;
-  rootStyle.setProperty("--bg", t.bg);
-  rootStyle.setProperty("--surface", t.surface);
-  rootStyle.setProperty("--border", t.border);
-  rootStyle.setProperty("--text", t.text);
-  rootStyle.setProperty("--muted", t.muted);
-  rootStyle.setProperty("--accent", t.accent);
-  rootStyle.setProperty("--btn-text", t.btnText);
-  rootStyle.setProperty("--overlay", t.overlay);
-}
-
-// ---------- Cosmetics ----------
-// Unlockable appearances. Earning an item: total wins, beating a
-// difficulty, or playing in game time (tracked between points). Items are
-// saved in localStorage and can be selected in the toolbar.
-const PADDLE_SKINS = {
-  classic: { label: "Classic", color: "#bbbbff", glow: "rgba(187, 187, 255, 0.30)" },
-  neon: { label: "Neon", color: "#37ff8b", glow: "rgba(55, 255, 139, 0.45)" },
-  ember: { label: "Ember", color: "#ff7a3c", glow: "rgba(255, 122, 60, 0.45)" },
-  gold: { label: "Gold", color: "#ffd166", glow: "rgba(255, 209, 102, 0.50)" },
-  violet: { label: "Violet", color: "#b18cff", glow: "rgba(177, 140, 255, 0.45)" },
-  rose: { label: "Rose", color: "#ff5d8f", glow: "rgba(255, 93, 143, 0.45)" },
-};
-const FIELD_SKINS = {
-  classic: { label: "Classic", bg: "#111111", net: "rgba(136, 136, 187, 0.35)" },
-  ember: { label: "Ember", bg: "#1a0f0a", net: "rgba(255, 150, 90, 0.30)" },
-  ocean: { label: "Ocean", bg: "#08131a", net: "rgba(90, 200, 235, 0.30)" },
-  forest: { label: "Forest", bg: "#0a1410", net: "rgba(120, 220, 160, 0.30)" },
-  royal: { label: "Royal", bg: "#0e0d1a", net: "rgba(177, 140, 255, 0.35)" },
-  sand: { label: "Sand", bg: "#1a1610", net: "rgba(232, 205, 148, 0.30)" },
-};
-
-const progress = {
-  wins: 0,
-  bestDifficulty: -1, // index in DIFFICULTY_ORDER of hardest difficulty ever beaten
-  playFrames: 0,
-};
-const unlockValue = (key, value) => {
-  if (key === "playFrames") return `${Math.ceil(value / 60)} minutes`;
-  if (key === "bestDifficulty") return `beat ${DIFFICULTY_NAMES[DIFFICULTY_ORDER[value]]}`;
-  if (key === "wins") return value === 1 ? "1 win" : `${value} wins`;
-  return `${value} ${key}`;
-};
-
-const COSMETICS = {
-  paddle: [
-    { id: "classic", kind: "paddle", name: "Classic Paddle", desc: "The original look.", unlock: { key: null, value: 0 } },
-    { id: "neon", kind: "paddle", name: "Neon Paddle", desc: "Glowing green blade.", unlock: { key: "wins", value: 3 } },
-    { id: "ember", kind: "paddle", name: "Ember Paddle", desc: "Hot, like a lit fuse.", unlock: { key: "bestDifficulty", value: 2 } },
-    { id: "violet", kind: "paddle", name: "Violet Paddle", desc: "A splash of royal purple.", unlock: { key: "playFrames", value: 600 } },
-    { id: "gold", kind: "paddle", name: "Golden Paddle", desc: "Shines under any light.", unlock: { key: "wins", value: 10 } },
-    { id: "rose", kind: "paddle", name: "Rose Paddle", desc: "Blush pink, hard to miss.", unlock: { key: "bestDifficulty", value: 3 } },
-  ],
-  field: [
-    { id: "classic", kind: "field", name: "Classic Field", desc: "Simple and clean.", unlock: { key: null, value: 0 } },
-    { id: "ember", kind: "field", name: "Ember Field", desc: "Warm amber shadows.", unlock: { key: "wins", value: 5 } },
-    { id: "ocean", kind: "field", name: "Ocean Field", desc: "Deep underwater tones.", unlock: { key: "bestDifficulty", value: 1 } },
-    { id: "forest", kind: "field", name: "Forest Field", desc: "Dark greens and moss.", unlock: { key: "playFrames", value: 1800 } },
-    { id: "royal", kind: "field", name: "Royal Field", desc: "Regal midnight purple.", unlock: { key: "bestDifficulty", value: 2 } },
-    { id: "sand", kind: "field", name: "Sand Field", desc: "Desert warm neutrals.", unlock: { key: "playFrames", value: 5400 } },
-  ],
-};
-
-let cosmetics = { unlocked: { paddle: ["classic"], field: ["classic"] }, selected: { paddle: "classic", field: "classic" } };
-let paddleSkinSelect, fieldSelect; // cosmetic skin selects (paddleSelect above is the paddle-COUNT select, task 82)
-let populateCosmeticSelects = () => {};
-let unlockToastEl = null;
-let unlockToastTimer = null;
-const recentUnlocks = []; // items unlocked during the current game over, merged into that overlay
-const selectedPaddleSkin = () => PADDLE_SKINS[cosmetics.selected.paddle] || PADDLE_SKINS.classic;
-const selectedFieldSkin = () => FIELD_SKINS[cosmetics.selected.field] || FIELD_SKINS.classic;
-const bestDifficultyName = () =>
-  progress.bestDifficulty >= 0 ? DIFFICULTY_NAMES[DIFFICULTY_ORDER[progress.bestDifficulty]] : "\u2014";
-
-const COSMETICS_KEY = "apong.cosmetics.v1";
-const LEGACY_KEY = "pong.cosmetics.v1"; // pre-rename key (Pong -> APong, task 69)
-
-function loadCosmetics() {
-  try {
-    // One-time migration: progress saved under the old "pong.*" key moves
-    // to the new "apong.*" key (and the old key is cleared once read).
-    let raw = localStorage.getItem(COSMETICS_KEY);
-    let migrated = false;
-    if (raw === null && localStorage.getItem(LEGACY_KEY) !== null) {
-      raw = localStorage.getItem(LEGACY_KEY);
-      migrated = true;
-    }
-    if (migrated) localStorage.removeItem(LEGACY_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return;
-    const saved = parsed.cosmetics && typeof parsed.cosmetics === "object" ? parsed.cosmetics : {};
-    for (const kind of ["paddle", "field"]) {
-      const valid = COSMETICS[kind].map((c) => c.id);
-      if (Array.isArray(saved.unlocked && saved.unlocked[kind])) {
-        cosmetics.unlocked[kind] = saved.unlocked[kind].filter((id) => valid.includes(id));
-        if (cosmetics.unlocked[kind].length === 0) cosmetics.unlocked[kind] = ["classic"];
-      }
-      if (saved.selected && valid.includes(saved.selected[kind])) {
-        cosmetics.selected[kind] = saved.selected[kind];
-      }
-    }
-    const p = parsed.progress;
-    if (p && typeof p === "object") {
-      progress.wins = Number.isFinite(p.wins) ? p.wins : 0;
-      progress.bestDifficulty = Number.isFinite(p.bestDifficulty) ? p.bestDifficulty : -1;
-      progress.playFrames = Number.isFinite(p.playFrames) ? p.playFrames : 0;
-    }
-  } catch {
-    /* storage unavailable or corrupt — start fresh */
-  }
-}
-
-function saveCosmetics() {
-  try {
-    localStorage.setItem(
-      COSMETICS_KEY,
-      JSON.stringify({ cosmetics, progress, v: 1 })
-    );
-  } catch {
-    /* private mode etc. — cosmetics still work for the session */
-  }
-}
-
-function isUnlocked(item) {
-  return item.unlock.key === null ||
-    (cosmetics.unlocked[item.kind] || []).includes(item.id);
-}
-
-function unlockItem(item) {
-  if (isUnlocked(item)) return;
-  cosmetics.unlocked[item.kind].push(item.id);
-  saveCosmetics();
-  populateCosmeticSelects();
-  recentUnlocks.push(item);
-  if (state.mode === STATE.PLAYING || state.mode === STATE.SERVE) {
-    // Mid-rally unlock (e.g. time based): a quick toast, not an overlay.
-    showToast(`New cosmetic unlocked: ${item.name}`);
-  }
-}
-
-function showToast(msg) {
-  if (!unlockToastEl) {
-    unlockToastEl = document.createElement("div");
-    unlockToastEl.className = "unlock-toast";
-    document.body.appendChild(unlockToastEl);
-  }
-  unlockToastEl.textContent = msg;
-  unlockToastEl.classList.add("show");
-  clearTimeout(unlockToastTimer);
-  unlockToastTimer = setTimeout(() => unlockToastEl.classList.remove("show"), 3000);
-}
-
-function recordWin() {
-  progress.wins += 1;
-  const cpu = slots.find((p) => p.kind === "cpu");
-  if (cpu) {
-    const diffIdx = DIFFICULTY_ORDER.indexOf(cpu.preset);
-    if (diffIdx > progress.bestDifficulty) progress.bestDifficulty = diffIdx;
-  }
-  checkUnlocks();
-  saveCosmetics();
-}
-
-function checkUnlocks() {
-  for (const kind of ["paddle", "field"]) {
-    for (const item of COSMETICS[kind]) {
-      if (item.unlock.key === null) continue;
-      const cur = progress[item.unlock.key];
-      if (cur >= item.unlock.value) unlockItem(item);
-    }
-  }
-}
-
-function fmtPlayTime(frames) {
-  const s = Math.floor(frames / 60);
-  const m = Math.floor(s / 60);
-  return `${m}:${String(s % 60).padStart(2, "0")}`;
-}
-
-function buildCosmeticsUI() {
-  const toolbar = document.querySelector(".toolbar");
-  if (!toolbar) return;
-  const label = document.createElement("label");
-  label.className = "select-label";
-  label.setAttribute("for", "paddle-skin");
-  label.textContent = "Paddle";
-  paddleSkinSelect = document.createElement("select");
-  paddleSkinSelect.id = "paddle-skin";
-  paddleSkinSelect.className = "toolbar-select";
-  const fieldLabel = document.createElement("label");
-  fieldLabel.className = "select-label";
-  fieldLabel.setAttribute("for", "field-skin");
-  fieldLabel.textContent = "Field";
-  fieldSelect = document.createElement("select");
-  fieldSelect.id = "field-skin";
-  fieldSelect.className = "toolbar-select";
-  const moreBtn = document.createElement("button");
-  moreBtn.className = "btn more-btn";
-  moreBtn.textContent = "More";
-  moreBtn.title = "Cosmetics & progress";
-  toolbar.appendChild(label);
-  toolbar.appendChild(paddleSkinSelect);
-  toolbar.appendChild(fieldLabel);
-  toolbar.appendChild(fieldSelect);
-  toolbar.appendChild(moreBtn);
-
-  moreBtn.addEventListener("click", () => showCosmeticsOverlay());
-
-  const renderSelect = (sel, kind) => {
-    sel.textContent = "";
-    for (const item of COSMETICS[kind]) {
-      const opt = document.createElement("option");
-      opt.value = item.id;
-      const locked = !isUnlocked(item);
-      opt.textContent = locked ? `\u{1F512} ${item.name}` : item.name;
-      opt.disabled = locked;
-      if (cosmetics.selected[kind] === item.id) opt.selected = true;
-      sel.appendChild(opt);
-    }
-  };
-
-  paddleSkinSelect.addEventListener("change", () => {
-    cosmetics.selected.paddle = paddleSkinSelect.value;
-    saveCosmetics();
-    paddleSkinSelect.blur(); // keep arrow keys free for the paddles
-  });
-  fieldSelect.addEventListener("change", () => {
-    cosmetics.selected.field = fieldSelect.value;
-    saveCosmetics();
-    fieldSelect.blur();
-  });
-  populateCosmeticSelects = () => {
-    renderSelect(paddleSkinSelect, "paddle");
-    renderSelect(fieldSelect, "field");
-  };
-  populateCosmeticSelects();
-}
-
-function showCosmeticsOverlay() {
-  // Pause the match while the overlay is open, resume on close.
-  const wasActive = state.mode === STATE.PLAYING || state.mode === STATE.SERVE;
-  if (wasActive) state.mode = STATE.PAUSED;
-
-  const closeBtn = document.createElement("button");
-  closeBtn.className = "btn";
-  closeBtn.textContent = "Close";
-  closeBtn.addEventListener("click", () => {
-    hideOverlay();
-    closeBtn.replaceWith(startBtn);
-    if (wasActive) resumeGame();
-  });
-  const section = (kind) => COSMETICS[kind]
-    .map((item) => {
-      const locked = !isUnlocked(item);
-      const stateText = locked ? `Locked · needs ${unlockValue(item.unlock.key, item.unlock.value)}` : "Unlocked";
-      const selected = cosmetics.selected[kind] === item.id ? " · selected" : "";
-      return `<div class="cosmetic-row ${locked ? "locked" : ""}">
-        <span class="cosmetic-name">${item.name}</span>
-        <span class="cosmetic-state">${stateText}${selected}</span>
-      </div>`;
-    })
-    .join("");
-  const body = [
-    `<div class="progress-box">`,
-    `<div class="progress-row"><span>Wins</span><span>${progress.wins}</span></div>`,
-    `<div class="progress-row"><span>Best difficulty beaten</span><span>${bestDifficultyName()}</span></div>`,
-    `<div class="progress-row"><span>Time played</span><span>${fmtPlayTime(progress.playFrames)}</span></div>`,
-    `</div>`,
-    `<h3 class="cosmetic-heading">Paddles</h3>${section("paddle")}`,
-    `<h3 class="cosmetic-heading">Fields</h3>${section("field")}`,
-    `<p class="cosmetic-hint">Win matches, beat harder difficulties, and keep playing to unlock new looks.</p>`,
-  ].join("");
-  showOverlay("COSMETICS", body, "");
-  startBtn.replaceWith(closeBtn);
-}
-
 // ---------- Render ----------
 function draw() {
   ctx.clearRect(0, 0, W, H);
 
-  const field = selectedFieldSkin();
-
   // Background
-  ctx.fillStyle = field.bg;
+  ctx.fillStyle = "#111111";
   ctx.fillRect(0, 0, W, H);
 
   // Field boundary: stroke the wall segments so the field shape is always
   // visible (the rectangle's sides sit on the canvas edge, but 3/4-paddle
   // fields have slanted walls that would otherwise be invisible).
-  ctx.strokeStyle = field.net;
+  ctx.strokeStyle = "rgba(136, 136, 187, 0.35)";
   ctx.lineWidth = 2;
   ctx.setLineDash([]);
   ctx.beginPath();
@@ -1335,12 +1128,12 @@ function draw() {
   // an axis-aligned rectangle edge (exactly four, left/right/top/bottom).
   const rectField = walls.length === 4 && walls.every((w) => RECT_EDGES[w.edge]);
   if (rectField) {
-    ctx.strokeStyle = field.net;
+    ctx.strokeStyle = "rgba(136, 136, 187, 0.35)";
     ctx.lineWidth = 2;
     ctx.setLineDash([10, 12]);
     ctx.beginPath();
-    ctx.moveTo(W / 2, 0);
-    ctx.lineTo(W / 2, H);
+    ctx.moveTo(W / 2, RECT_TOP);
+    ctx.lineTo(W / 2, RECT_TOP + RECT_H);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.strokeStyle = "rgba(85, 85, 255, 0.12)";
@@ -1359,16 +1152,12 @@ function draw() {
     ctx.fill();
   }
 
-  // Paddles: human paddles use the selected skin (+ glow), CPUs stay classic.
-  // Each paddle is drawn oriented along its wall (translated to its center,
-  // rotated to the wall's along-wall angle). For the left/right rectangle the
-  // rotation is 90deg, which renders the blade exactly as before.
-  const pSkin = selectedPaddleSkin();
+  // Paddles: each is drawn oriented along its wall (translated to its center,
+  // rotated to the wall's along-wall angle). For the left/right rectangle that
+  // is 90deg, which renders the blade exactly as before.
+  // All paddles share the single classic color (the cosmetic skins are gone).
+  ctx.fillStyle = "#bbbbff";
   for (const p of slots) {
-    const skin = p.kind === "human" ? pSkin : PADDLE_SKINS.classic;
-    ctx.shadowColor = skin.glow;
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = skin.color;
     ctx.save();
     ctx.translate(p.cx, p.cy);
     ctx.rotate(p.angle);
@@ -1396,21 +1185,11 @@ function draw() {
 
 // ---------- Main loop ----------
 let lastTime = performance.now();
-let lastProgressCheck = 0;
 
 function frame(now) {
   // Normalize delta time to 60fps frame units.
   const dt = Math.min(2.5, (now - lastTime) / (1000 / 60));
   lastTime = now;
-
-  // Track play time only while a point is actually in play.
-  if (state.mode === STATE.PLAYING) {
-    progress.playFrames += dt;
-    if (now - lastProgressCheck > 600) {
-      lastProgressCheck = now;
-      checkUnlocks();
-    }
-  }
 
   if (state.mode === STATE.SERVE) {
     updateSlots(dt);
@@ -1428,7 +1207,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// ---------- Mode / paddle-count / theme controls ----------
+// ---------- Mode / paddle-count controls ----------
 // Blur after a change so arrow keys go to the paddles, not back to the
 // dropdown (a focused <select> would otherwise change the mode on ↑/↓). The
 // Mode and Paddles selectors combine via computeModeKey (task 82).
@@ -1443,16 +1222,8 @@ paddleSelect.addEventListener("change", () => {
   applyMode(computeModeKey(difficultySelect.value, count));
   paddleSelect.blur();
 });
-themeSelect.addEventListener("change", () => {
-  applyTheme(themeSelect.value);
-  themeSelect.blur();
-});
 
 applyMode("medium");
-applyTheme("gold");
-
-loadCosmetics();
-buildCosmeticsUI();
 
 resetGame();
 requestAnimationFrame(frame);
@@ -1464,7 +1235,6 @@ requestAnimationFrame(frame);
 window.__apong = {
   state: state,
   ball: ball,
-  progress: progress,
   slots: () => slots,
   walls: () => walls,
   setWalls: (defs) => {
@@ -1474,6 +1244,7 @@ window.__apong = {
   },
   modes: MODES,
   schemes: SCHEMES,
+  momentum: MOMENTUM,
   registerMode: (name, def) => { MODES[name] = def; },
   setMode: applyMode,
   computeModeKey: (modeBase, count) => computeModeKey(modeBase, count),

@@ -1,36 +1,38 @@
 /* ---------- games page (pages/Games/) ----------
-   Grid cells reuse the links-page .cat_links layout; each game is one
-   block: the (clickable) game name with a one-line description below. */
+   Each game is a card: a clickable sub-header (the game name, styled like
+   the links-page category h2) linking to the game's page, with a short
+   description below it. The cards sit in a 2-per-row grid. */
+/* the game cards are a 2-per-row grid (overrides the links page's flex
+   .cat_links, which is inherited via the shared .cat_links class) */
+.games {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
 .game {
-  /* same 6-per-row cell sizing as the links page (see .link) */
-  flex: 1 1 max(110px, calc((100% - 30px) / 6));
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
   text-align: center;
   padding: 6px;
 }
-.game a {
-  font-size: 125%;
-  font-weight: bold;
+/* clickable game sub-header - same look as the links-page .cat > h2
+   (the base h2 styling is inherited; this adds the pointer + hover) */
+.game-title {
+  width: 100%;
+  margin: 0 0 8px 0;
+  cursor: pointer;
 }
-.game p {
+.game-title a {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+.game-title:hover {
+  color: #fff;
+  background: #2a2a2a;
+}
+.game-desc {
   font-size: 90%;
-  margin-top: 4px;
-}
-.game_cat > p code {
-  color: #88b;
-  font-family: "Hack", monospace;
-  font-size: 85%;
-}
-/* the games-page category header ("Coming soon") is not clickable, so it
-   gets no hover effect - unlike the links page, where the h2 toggles the
-   category below it and therefore keeps its hover style */
-.game_cat > h2,
-.game_cat > h2:hover,
-.game_cat > h2:active {
-  cursor: default;
-  color: #55f;
-  background: #202020;
+  margin: 0;
+  padding: 0 8px;
 }

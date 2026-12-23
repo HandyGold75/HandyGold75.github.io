@@ -29,7 +29,7 @@ Everything in this repo deploys directly via GitHub Pages: edit a file, commit, 
 └── pages/              # All pages except index: one folder per page, named after the page
     ├── Links/          # links.html + links.js (data-driven grid, category fold state)
     ├── Contact/        # contact.html (static staggered rows)
-    ├── Spotify/        # spotify.html (placeholder — widget coming)
+    ├── Spotify/        # spotify.html + spotify.js (auth done — now-playing widget coming)
     └── Games/          # games.html + games.js (hub, data-driven) + games.css
         └── APong/      # each game = one subfolder: <Name>.html (+ .css, .js, own SKILL.md)
 ```

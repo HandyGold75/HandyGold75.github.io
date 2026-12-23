@@ -2,9 +2,7 @@
 
 APong = "Another game of Pong" (same naming convention as ASnake = Another game
 of Snake, task 69). The project was renamed from `Pong` to `APong` (folder,
-entry and all docs); the user's pre-rename cosmetics/progress saved under
-`localStorage["pong.cosmetics.v1"]` is migrated one-time to
-`localStorage["apong.cosmetics.v1"]` on load (old key cleared).
+entry and all docs).
 
 Inventory of what this project does and where each skill lives (all in `game.js`
 unless noted). Plain HTML/CSS/JS — no frameworks, no build step, no dependencies.
@@ -39,8 +37,8 @@ number of walls are both dynamic** — 2 (rectangle, the classic layout), 3
   (active)** and the two horizontal walls (`wall 2` = top, `wall 3` = bottom)
   carry **nothing (stationary)** — the ball bounces off their full face. The
   3/4-paddle modes (task 52) switch the field to a **triangle** (3 walls,
-  all sides equal — an equilateral triangle with side = `EQUAL_SIDE` =
-  H − 2·PADDLE_MARGIN, apex-right) or a **square** (4 walls, all sides
+  all sides equal — an equilateral triangle with side = `TRI_SIDE`,
+  sized to the canvas width so its apex reaches the right margin) or a **square** (4 walls, all sides
   equal — a true square of side `EQUAL_SIDE`), with one paddle on every
   wall (task 91). Both shapes are centered on the ball's spawn point
   (W/2, H/2) so the walls go around the center evenly: the square spans
@@ -82,7 +80,7 @@ The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`; co
 | Serve countdown | `prepareServe()` sets `state.serveTimer = 55` (~0.9 s); ball blinks in the center, then `launchBall()` fires it at a random angle in ±54° | `prepareServe`, `launchBall` |
 | Scoring | First to `WIN_SCORE` (7) wins; the loser serves the next point (`state.serveTo`) | `pointScored` |
 | Paddle returns | Contact point on the paddle maps to a return angle of up to ±50°; ball speed gains `speedUp` (0.22) per hit, capped at `maxSpeed` (12.5) | `paddleHit` |
-| Paddle momentum | A moving paddle adds up to `MOMENTUM.maxPunch` (2.6) to the ball's `vy` (`paddleDeltaAtHit` × `transfer` 0.22); total speed is re-clamped to `maxSpeed` so extreme/flicking velocities can't be abused. A small `ball.spin` (punch × 0.05, decaying `0.96`/frame) makes the ball curve slightly in flight, cleared on every hit and serve | `paddleHit`, `updateBall` |
+| Paddle momentum | A moving paddle adds up to `MOMENTUM.maxPunch` (2.6) to the ball's `vy` (`paddleDeltaAtHit` × `transfer` 0.22); total speed is re-clamped to `maxSpeed` so extreme/flicking velocities can't be abused. A small `ball.spin` (punch × `MOMENTUM.spinFactor` 0.06, decaying × `MOMENTUM.decay` 0.98 per frame — a bit stronger and ~2× longer-lasting than the original 0.05/0.96, task 87) makes the ball curve in flight, cleared on every hit and serve | `paddleHit`, `updateBall` |
 | Wall bounces | Driven by the `walls` registry: an attached-paddle (active) wall is handled by its paddle; a wall with nothing attached reflects off its full face (top/bottom today) so the ball never escapes | `updateBall`, `paddleCollision`, `stationaryBounce` |
 | Game over | Overlay with final score; Space or “Play again” starts a new match | `pointScored`, `startGame` |
 | Pause/resume | Space toggles pause mid-rally or mid-serve; resume restores the correct state | `togglePauseOrStart`, `resumeGame` |
@@ -106,6 +104,7 @@ Every CPU paddle runs the same wall-aware brain (`updateCpuPaddle`) with its pre
 - **Per-rally aim error** — each CPU's `error` is a random offset in paddle-height fractions, re-rolled on every human hit.
 - **Step motion** — proportional step (`diff × 0.15`) plus a minimum creep, capped at the paddle's `cpuSpeed` px/frame.
 - **Rally ramp** — every 6th human hit, each CPU's speed grows by its preset's `ramp`, capped at `speedCap`, to keep long rallies tense.
+- **Hard-mode strategies (task 84)** — the `expert` preset (shown as "Hard") additionally carries `strategyChance` (0.45): after *every* hit (in `paddleHit`), each CPU rolls its plan for the next incoming ball — usually a **plain return**, sometimes an **edge bounce** or a **flick**, each on a random edge side (`{ type, side }` stored on the paddle as `p.strategy`; presets without `strategyChance` never roll, so Easy/Medium/VS are unaffected). While the ball is incoming the brain projects where it will cross the wall (along-wall scalar), then: *edge* parks the paddle on the landing spot offset by ±PADDLE_H/2 so the ball hits the paddle's **edge** (a steep ~42–50° return); *flick* leads that edge point by up to 30px in the travel direction so the paddle is **still moving at contact** — the paddle-momentum punch then adds spin on top of the deflection. `apong-test.js` §14 exercises the re-roll, both aims and the steep edge return.
 
 ## 4. Mode selector (`#difficulty`) + paddle-count selector (`#paddles`)
 
@@ -122,68 +121,41 @@ Base (2-pad) modes:
 
 3/4-pad modes (the paddle-count axis): `tri3`/`sq4` are the canonical 3/4-pad definitions (triangle/square field); `cpu-3-*`/`cpu-4-*` derive from them per difficulty (generated once at load from `computeModeKey`); `tri3v`/`sq4v` are the all-human VS variants — wall 0: wasd+mouse, wall 1: arrows, wall 2: `ujk` (U up / O down), wall 3: `ij` (I up / J down — the extra human schemes added so no two paddles share a key), serve speed 6.5.
 
-**`human`/`tri3v`/`sq4v` = local coop ("VS"): all slots are human.** `isCoopMode()` (all slots human) drives the labels and cosmetics rules; the human paddles are plain key input (arrows on wall 1, `ujk`/`ij` on walls 2/3) with the same 7.5 px/frame feel. Consequences:
+**`human`/`tri3v`/`sq4v` = local coop ("VS"): all slots are human.** `isCoopMode()` (all slots human) drives the labels and the coop-specific titles; the human paddles are plain key input (arrows on wall 1, `ujk`/`ij` on walls 2/3) with the same 7.5 px/frame feel. Consequences:
 
 - **Input** — each key routes to the paddle that owns its scheme (`keyMap`); `keyup` clears per key, and `buildSlots()` resets input on a mode switch, so a key held across a mode switch can't stick.
 - **Paddle momentum** — `paddleDeltaAtHit(p)` uses the human paddle's actual last-frame movement (`p.y - p.prevY`) in every mode, so a flicking paddle can punch/spin the ball too; a CPU paddle's own `vy` stands in.
 - **CPU logic off** — with no CPU slot there's no reaction delay, aim error, or rally ramp; the `human` preset's only live field is `ballSpeed` (6.5, same as "Medium"), used as the mode's serve speed.
 - **Scoreboard/overlay** — labels swap to "Player 1" / "Player 2" and game-over titles become "PLAYER 1 WINS!" / "PLAYER 2 WINS!" (both `pointScored` and the `applyMode` game-over refresh).
-- **Cosmetics** — coop wins do not count toward `progress.wins` / `bestDifficulty` (`recordWin` skipped), so the right paddle's performance can't farm unlocks; time-played still accrues.
 
-## 5. Theme selector (`#theme`)
+## 5. Color scheme (fixed, former "gold" theme)
 
-`applyTheme()` writes CSS custom properties onto `<html>` — `--bg`, `--surface`, `--border`, `--text`, `--muted`, `--accent`, `--btn-text`, `--overlay` — and `style.css` consumes them.
+The theme selector and its four non-gold themes were removed (task 94): the game now has a single fixed color scheme, the old **gold** default (palette from handygold75.com, §4.7 of the root SKILL.md). The scheme is defined once as CSS custom properties on `#game` in `style.css` (`--bg`, `--surface`, `--border`, `--text`, `--muted`, `--accent`, `--btn-text`, `--overlay`) and is what used to be the gold theme's `THEMES` entry. The field, paddles and ball in `draw()` also use fixed colors that match it — field bg `#111`, net `#88b`, paddles `#bff`, ball/trail `#55f`.
 
-| Theme | Accent |
-|---|---|
-| midnight | cyan `#4cc9f0` |
-| classic | near-black on light gray |
-| ember | orange `#ff7a3c` on dark brown |
-| ocean | teal `#2dd4bf` on dark blue |
-| gold | gold `#fbdf56` text / blue `#55f` accent on `#111` (**default**; palette from handygold75.com) |
+## 6. Rendering (Canvas 2D)
 
-Note: themes restyle the page/overlay only. Field background and paddles in `draw()`
-use the selected **cosmetic skins** (next section) instead of fixed colors; the ball and
-trail keep their fixed site-scheme blue (`#55f`).
-
-## 6. Cosmetics (unlockable paddles & fields)
-
-Progress is tracked in `progress` (`wins`, `bestDifficulty` = hardest difficulty index ever beaten, `playFrames` = in-point frames) and persisted with the unlocks in `localStorage["apong.cosmetics.v1"]` as `{cosmetics, progress, v}` (the pre-rename key `pong.cosmetics.v1` is adopted and cleared one-time, task 69).
-
-- **Earning** — items unlock at thresholds on `wins`, `beat <difficulty>`, or time played (`playFrames / 60` minutes); checked on every win (`recordWin`) and every 600 ms while a point is in play (`frame` → `checkUnlocks`).
-- **Catalog** — `COSMETICS.paddle` / `COSMETICS.field`, each entry `{id, kind, name, desc, unlock:{key, value}}`; colors live in `PADDLE_SKINS` / `FIELD_SKINS`. Classically unlocked; the rest unlock as you play.
-- **Selection** — toolbar selects `#paddle-skin` / `#field-skin` (locked entries disabled); human paddles render with the selected skin (+ glow), the field with its bg/net colors, CPU paddles stay classic.
-- **Overlay** — the `More` button opens the cosmetics overlay (`showCosmeticsOverlay`): progress readout + every item with its locked/unlocked state. It pauses the match while open and restores state on close; mid-rally unlocks show a toast (`showToast`) instead of interrupting, and match-winning unlocks are appended to the game-over overlay.
-- `loadCosmetics()` validates restored data against the catalog (unknown ids dropped, empty lists fall back to `classic`).
-
-## 7. Rendering (Canvas 2D)
-
-- Field bg + net colors come from the selected field skin; human paddles use the selected skin color with a glow shadow (CPU paddles stay classic). The **classic** skins (the defaults) use the site's default color scheme — field `#111`, net `#88b`, paddle `#bff`, ball/trail `#55f` (the gold theme, see §5).
 - Dashed center net + faint center-circle accent (radius 60).
 - Fading ball trail (last 14 positions, shrinking and alpha-faded).
 - Blinking ball during the serve countdown; hidden while paused/ready except the blink.
-- 800×500 internal canvas scaled responsively by CSS; all mouse/touch input goes through `canvasY()` (`getBoundingClientRect` + scale factor) — keep that conversion if the layout changes.
+- 800×800 (square) internal canvas scaled responsively by CSS (task 96); the 2-paddle rectangle field is an 800×500 band centered in it, and the 3/4-paddle fields use the full height. All mouse/touch input goes through `canvasX()`/`canvasY()` (`getBoundingClientRect` + scale factor) — keep that conversion if the layout changes.
 
-## 8. Frame loop
+## 7. Frame loop
 
 - `requestAnimationFrame` with delta time normalized to 60 fps frame units (`dt`).
 - `dt` clamped to 2.5 frames so a background-tab frame spike can't teleport the ball.
 - State machine drives the loop: `READY → SERVE → PLAYING ↔ PAUSED → GAME_OVER`.
-- While `PLAYING`, `progress.playFrames += dt` accumulates time-played and `checkUnlocks()` runs every 600 ms.
 
-## 9. Tunables (change here, not in logic)
+## 8. Tunables (change here, not in logic)
 
 - Constants at the top of `game.js`: `PADDLE_W` (12), `PADDLE_H` (90), `PADDLE_MARGIN` (18), `BALL_R` (8), `WIN_SCORE` (7), `PADDLE_SPEED` (7.5), `ball.speedUp` (0.22), `ball.maxSpeed` (12.5).
-- `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay).
+- `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay — the curve: task 87 set `spinFactor` 0.06 and `decay` 0.98).
 - `SCHEMES` table (control schemes: key mappings + CPU brains) and `MODES` table (modes = lists of `{schemes, wall}` slots).
-- `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter`).
-- `THEMES` table (palette colors).
-- `PADDLE_SKINS` / `FIELD_SKINS` / `COSMETICS` tables (cosmetic colors + unlock thresholds).
+- `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter` and `strategyChance` — the hard/expert strategy roll, task 84).
 
-## 10. Run / verify
+## 9. Run / verify
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/APong/APong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: the localStorage key migration, mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof). Keep it passing when changing game logic.
+- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84) and the **curve/spin effect** (stronger, longer-lasting decay, task 87). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

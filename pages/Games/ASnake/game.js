@@ -7,28 +7,28 @@
 
 (function () {
   // ---------- tunables (mirrors the Go defaults of game.NewGame) ----------
-  var GRID_W = 80, GRID_H = 40;   // cells; 2:1 like the terminal (2 chars per cell)
+  var GRID_W = 42, GRID_H = 42;   // cells; square - syncFieldSize() makes both field + the 1-cell wall
   var TPS = 30;                    // base logic rate (the Go default); effectiveTps() may lift it (task 71)
-  var CELL = 12;                   // canvas px per cell -> 960x480, crisp 2:1
+  var CELL = 12;                   // canvas px per cell -> 504x504 at the default field size of 40
   var PLUS_ONE_SECONDS = 1;        // the "+1" indicator lifetime (Go: PlusOneDelay = 1 s); converted to ticks per effective TPS
+  var START_PEAS = 3;               // peas present at the start of every game (fixed; was a user option)
   var DEFAULTS = {
     speed: 5,          // snake steps per second (cells/s; task 71)
     spawnDelay: 5,     // seconds between pea spawns (Go: SpawnDelay x TPS ticks); float, 0.1-60
     spawnLimit: 4,     // max peas on the field at once (Go: PeaSpawnLimit)
-    spawnCount: 2,     // peas present at start (Go: PeaStartCount)
-    field: 80          // field width in cells; the height is always width / 2 (2:1)
+    field: 40          // field size in cells; the field is square (width = height)
   };
   // per-option clamps (task 70): the toolbar inputs, the change handler and the
   // localStorage load all enforce the same min/max
   var OPTION_MINMAX = {
     speed: [1, 100], spawnDelay: [0.1, 60], spawnLimit: [1, 1000],
-    spawnCount: [1, 1000], field: [20, 1000]
+    field: [10, 1000]
   };
   var STORE_KEY = "hg75_asnake_settings";
   var SAVE_KEY = "hg75_asnake_save";
   var DIRS = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
   var DIR_ANTI = { up: "down", right: "left", down: "up", left: "right" };
-  var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "spawnCount", "field"];
+  var OPTION_KEYS = ["speed", "spawnDelay", "spawnLimit", "field"];
 
   // ---------- settings (persisted; speed/spawnDelay apply live, the rest at start) ----------
   function loadSettings() {
@@ -36,7 +36,6 @@
       speed: DEFAULTS.speed,
       spawnDelay: DEFAULTS.spawnDelay,
       spawnLimit: DEFAULTS.spawnLimit,
-      spawnCount: DEFAULTS.spawnCount,
       field: DEFAULTS.field
     };
     try {
@@ -47,9 +46,6 @@
           // the pea rate is a float (task 70); everything else is an integer
           var v = k === "spawnDelay" ? parseFloat(p[k]) : parseInt(p[k], 10);
           if (!isFinite(v)) return;
-          if (k === "field") {
-            v = Math.round(v / 4) * 4;   // keep the 2:1 height an integer (width / 2)
-          }
           var mm = OPTION_MINMAX[k];     // clamp to the option's min/max (task 70)
           if (v < mm[0]) v = mm[0];
           else if (v > mm[1]) v = mm[1];
@@ -80,15 +76,17 @@
     return Math.max(1, Math.round(PLUS_ONE_SECONDS * effectiveTps()));
   }
 
-  // the grid follows the field setting; applies the saved size on boot (task 63)
+  // the grid follows the field setting; applies the saved size on boot (task 63).
+  // the field is square, and the field size is the PLAYABLE area: the grid is
+  // field + 2 in each dimension (the 1-cell border wall is outside the field
+  // and does not count for the size, Go parity: Screen.CurX/CurY)
   function syncFieldSize() {
-    var w = settings.field;
-    if (w % 2) w--;              // even width -> integer 2:1 height
+    var s = settings.field;
     var mm = OPTION_MINMAX.field; // the field bounds live with the other options (task 70)
-    if (w < mm[0]) w = mm[0];
-    else if (w > mm[1]) w = mm[1];
-    GRID_W = w;
-    GRID_H = w / 2;
+    if (s < mm[0]) s = mm[0];
+    else if (s > mm[1]) s = mm[1];
+    GRID_W = s + 2;
+    GRID_H = s + 2;
   }
   syncFieldSize();
 
@@ -126,8 +124,7 @@
     resetGame();
     state.phase = "playing";
     state.startTime = performance.now();
-    var n = Math.max(1, settings.spawnCount); // 0 means "no start peas" (Go allows 0)
-    for (var i = 0; i < n; i++) spawnPea();
+    for (var i = 0; i < START_PEAS; i++) spawnPea();
     hideOverlay();
     clearSave(); // a new game replaces any saved one (task 64)
   }
@@ -358,7 +355,8 @@
     } else if (kind === "over") {
       title.textContent = "GAME OVER";
       var p = state.players[localId];
-      text.innerHTML = "Length " + p.tail.length + " &nbsp;-&nbsp; " + fmtTime(state.playMs) +
+      // the length includes the head (+1 over the tail, task 88)
+      text.innerHTML = "Length " + (p.tail.length + 1) + " &nbsp;-&nbsp; " + fmtTime(state.playMs) +
         "<br>Press Enter or R for a new game.";
       btn.textContent = "Play again";
     }
@@ -374,7 +372,8 @@
     el.overlay.classList.add("hidden");
   }
 
-  // ---------- stats bar (mirror of the Go statsBar: Time Peas Size FPS TPS) ----------
+  // ---------- stats bar (mirror of the Go stats bar: Time Length Size FPS TPS;
+  // Length = tail + head, i.e. the peas eaten + 1, task 88) ----------
   function fmtTime(ms) {
     var t = Math.max(0, ms);
     function z(n) { return (n < 10 ? "0" : "") + n; }
@@ -412,8 +411,10 @@
     var p = state.players[localId];
     if (recalced) {
       // refreshed exactly when the measurement window recalculates them
-      el.statPeas.textContent = p.tail.length;
-      el.statSize.textContent = GRID_W + "x" + GRID_H;
+      el.statLength.textContent = p.tail.length + 1; // length = tail + head (task 88)
+      // the field size: the playable area (the 1-cell border excluded), so a
+      // field-size setting of 80 reads 80x80 and the default 40 reads 40x40
+      el.statSize.textContent = (GRID_W - 2) + "x" + (GRID_H - 2);
       el.statFps.textContent = fpsShown;
       el.statTps.textContent = tpsShown;
       el.statTps.classList[tpsShown < tpsWarnBelow() ? "add" : "remove"]("tps-warn"); // red when lagging (task 72)
@@ -519,7 +520,6 @@
         var v = k === "spawnDelay" ? parseFloat(this.value) : parseInt(this.value, 10);
         if (k === "field") {
           if (!isFinite(v)) v = DEFAULTS.field;
-          v = Math.round(v / 4) * 4;   // steps of 4 keep the 2:1 height tidy
           if (v < mm[0]) v = mm[0];
           else if (v > mm[1]) v = mm[1];
           this.value = v;
@@ -558,14 +558,13 @@
     el["start-btn"] = document.getElementById("start-btn");
     el.statsbar = document.getElementById("statsbar");
     el.statTime = document.getElementById("stat-time");
-    el.statPeas = document.getElementById("stat-peas");
+    el.statLength = document.getElementById("stat-length");
     el.statSize = document.getElementById("stat-size");
     el.statFps = document.getElementById("stat-fps");
     el.statTps = document.getElementById("stat-tps");
     el["set-speed"] = document.getElementById("set-speed");
     el["set-spawnDelay"] = document.getElementById("set-spawn-delay");
     el["set-spawnLimit"] = document.getElementById("set-spawn-limit");
-    el["set-spawnCount"] = document.getElementById("set-spawn-count");
     el["set-field"] = document.getElementById("set-field");
 
     wireForm();
