@@ -31,7 +31,7 @@ If this file and the code disagree, the code wins — then fix this file.
 │   ├── assets/         # Images, in subfolders named after the page that uses them
 │   │   ├── Contact/    # PNG icons: GitHub, Steam, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
-│   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
+│   │   └── General/    # Nav.svg sidebar chevron (one icon, flipped in CSS)
 │   └── fonts/
 │       ├── OpenDyslexic/  # R/B/I/BI .otf — body font
 │       └── Hack/          # regular/bold/italic/bolditalic .woff2 — monospace accent
@@ -61,7 +61,7 @@ The site itself (excluding the games) is ~1,200 lines; the APong game adds ~1,25
       }
     } catch (e) {}
   </script>
-  <button id="showhide" class="dark" aria-label="Hide menu"><img src="../../docs/assets/General/Hide-H.svg" alt=""></button>
+  <button id="showhide" class="dark" aria-label="Hide menu"><img src="../../docs/assets/General/Nav.svg" alt=""></button>
   <nav id="sidebar">
     <a class="nav dark" data-page="index.html" href="../../index.html">Home</a>
     <a class="nav dark" data-page="links.html" href="../Links/links.html">Links</a>
