@@ -1,10 +1,13 @@
 /* ---------- APong (pages/Games/APong/) — Another game of Pong ----------
-   The game's styles are scoped to #game (the canvas) so they cannot leak
-   into the shared site styles (docs/style.css), and vice versa. The game's
-   color scheme (the former "gold" theme, task 94) sets the variables on
-   #game; it matches the site's default color scheme
-   (root SKILL.md §2 / §4.7).
-#game {
+   The game's styles are scoped to .game-wrap (the game screen) so they
+   cannot leak into the shared site styles (docs/style.css), and vice
+   versa. The game's color scheme (the former "gold" theme, task 94) sets
+   the variables on .game-wrap so every game part can use them; it matches
+   the site's default color scheme (root SKILL.md §2 / §4.7). */
+
+/* the game lives inside the site's .content panel (#222); the wrap is the
+   fixed-color "game screen" inside it */
+.game-wrap {
   --bg: #111111;
   --surface: #222222;
   --border: #333333;
@@ -13,11 +16,6 @@
   --accent: #5555ff;
   --btn-text: #111111;
   --overlay: rgba(10, 10, 10, 0.78);
-}
-
-/* the game lives inside the site's .content panel (#222); the wrap is the
-   fixed-color "game screen" inside it */
-.game-wrap {
   width: min(800px, 100%);
   margin: 0 auto;
   background: var(--bg);
@@ -85,6 +83,7 @@
 }
 
 .game-wrap .score {
+  color: var(--text);
   font-size: 1.75rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
