@@ -29,7 +29,7 @@ If this file and the code disagree, the code wins — then fix this file.
 │   ├── nav.js          # Shared: sidebar toggle, active-page highlight, back-to-top
 │   ├── transition.js   # Shared: page in/out max-height animation (all pages include it after nav.js)
 │   ├── assets/         # Images, in subfolders named after the page that uses them
-│   │   ├── Contact/    # PNG icons: GitHub, Discord, Steam, YouTube, Twitch, Snapchat, Spotify, KSuite (mail), Signal
+│   │   ├── Contact/    # PNG icons: GitHub, Steam, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
 │   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
 │   └── fonts/
