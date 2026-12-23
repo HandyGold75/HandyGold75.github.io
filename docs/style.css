@@ -607,6 +607,42 @@ body.anim-close #showhide img {
   max-width: 420px;
   padding: 0 10px;
 }
+.np-seekrow,
+.np-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: 420px;
+  margin: 10px auto 0;
+}
+/* a bar between two icon buttons: it has no content, so without an
+     explicit flex size it collapses to zero width */
+.np-seekrow .np-prog,
+.np-row .np-prog {
+  flex: 1;
+  margin-top: 0;
+  min-width: 0;
+}
+.np-prog[title] { cursor: pointer; }
+.np-prog.np-disabled { cursor: default; }
+.np-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  padding: 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.np-btn:hover { background: rgba(255, 255, 255, 0.08); }
+.np-btn img { width: 22px; height: 22px; }
+.np-btn.np-disabled,
+.np-btn:disabled { cursor: default; opacity: 0.35; }
+.np-btn.np-on img { filter: none; }
+.np-btn.np-on { background: rgba(85, 136, 255, 0.25); }
+.np-ctrls { margin-top: 14px; }
 
 /* ---------- small screens ---------- */
 @media (max-width: 600px) {

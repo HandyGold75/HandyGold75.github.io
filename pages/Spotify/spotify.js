@@ -252,10 +252,13 @@
     // state.progress_ms.
     var t = state && state.item;
     var progMs = (state && typeof state.progress_ms === "number") ? state.progress_ms : 0;
+    // an active device means the controls can be used (a 204 poll = none)
+    var active = !!(state && state.device && state.device.is_active);
     if (!t || !t.name) {
-      // nothing playing (404 / no item): a quiet idle state, not an error
+      // nothing playing (204/404 / no item): a quiet idle state, not an error
       playerBox.appendChild(el("p", "np-idle", "Nothing playing" +
         (state && state.device && state.device.name ? " on " + state.device.name : "")));
+      buildControls(state, active);
       return;
     }
     var card = el("div", "np-card");
@@ -277,16 +280,37 @@
     card.appendChild(info);
     playerBox.appendChild(card);
 
-    // progress bar (seeking is task 107); the bar is painted on each poll
+    // timeline: [-5 s] [click the bar to seek] [+5 s]
+    var seekRow = el("div", "np-seekrow");
+    seekRow.appendChild(npBtn("SeekBackward", "Seek back 5 seconds", !active, function () {
+      actSeekOffset(-5000);
+    }));
     var prog = el("div", "np-prog");
     var fill = el("div", "np-fill");
     prog.appendChild(fill);
-    playerBox.appendChild(prog);
+    if (active) {
+      prog.title = "Seek";
+      prog.addEventListener("click", function (ev) {
+        // the fraction of the bar that was clicked, applied to the CURRENT
+        // item (the player state may have moved on since this render)
+        var it = playerState && playerState.item;
+        if (!it || !it.duration_ms) return;
+        var rect = prog.getBoundingClientRect();
+        if (!rect || !rect.width) return;
+        actSeek(((ev.clientX || 0) - rect.left) / rect.width * it.duration_ms);
+      });
+    }
+    seekRow.appendChild(prog);
+    seekRow.appendChild(npBtn("SeekForward", "Seek forward 5 seconds", !active, function () {
+      actSeekOffset(5000);
+    }));
+    playerBox.appendChild(seekRow);
     var times = el("div", "np-times");
     times.appendChild(el("span", "np-time", fmtTime(progMs)));
     times.appendChild(el("span", "np-time", fmtTime(t.duration_ms || 0)));
     playerBox.appendChild(times);
     setBar(fill, progMs, t.duration_ms);
+    buildControls(state, active);
     if (state.is_playing) {
       // ticker: advance the elapsed label once per second while playing, so
       // the display is smooth between 5 s polls. Each ticker is bound to the
@@ -356,6 +380,123 @@
     if (playerTimer) clearInterval(playerTimer);
     playerTimer = setInterval(fetchPlayerState, 5000);
     fetchPlayerState();
+  }
+
+  // ---- media controls (task 107) ----
+  // The Web API control calls are PUTs with QUERY PARAMETERS (no bodies):
+  //   /play  /pause  /next  /previous
+  //   /position?position_ms=N     /volume?volume_percent=N (0..100)
+  //   /shuffle?state=true|false   /repeat?state=off|context|track
+  // Volume is not reported by GET /me/player, so the volume bar tracks the
+  // last value we set (starts full). Buttons use the local icon set shipped
+  // in docs/assets/Spotify/; everything is rebuilt on each poll so the
+  // icons/states always match the freshest state.
+  var ICON_DIR = "../../docs/assets/Spotify/";
+  var playerVolume = 1;         // last volume set, 0..1 (see above)
+
+  // a small icon button for the control rows (disabled = not clickable)
+  function npBtn(icon, label, disabled, onClick) {
+    var b = el("button", "np-btn" + (disabled ? " np-disabled" : ""));
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    if (disabled) b.disabled = true;
+    var img = document.createElement("img");
+    img.src = ICON_DIR + icon + ".svg";
+    img.alt = "";
+    b.appendChild(img);
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  // transport row (shuffle | prev | play-pause | next | repeat) + volume row
+  function buildControls(state, active) {
+    var ctrl = el("div", "np-ctrls");
+    var shuffleOn = !!(state && state.shuffle_state);
+    var repeatMode = (state && state.repeat_state) || "off";
+    var playing = !!(state && state.is_playing);
+
+    var r1 = el("div", "np-row");
+    var sh = npBtn("Shuffle", "Shuffle: " + (shuffleOn ? "on" : "off") +
+      (state && state.smart_shuffle ? " (smart shuffle)" : ""), !active, function () {
+      actShuffle(!shuffleOn);
+    });
+    if (shuffleOn) sh.className += " np-on";
+    r1.appendChild(sh);
+    r1.appendChild(npBtn("Back", "Previous track", !active, actPrev));
+    r1.appendChild(npBtn(playing ? "Pause" : "Play", playing ? "Pause" : "Play", !active, actPlayPause));
+    r1.appendChild(npBtn("Next", "Next track", !active, actNext));
+    var rp = npBtn("Repeat", "Repeat: " + repeatMode, !active, actRepeatCycle);
+    if (repeatMode !== "off") rp.className += " np-on";
+    r1.appendChild(rp);
+    ctrl.appendChild(r1);
+
+    // volume: [-] [click the bar to set] [+]
+    var r2 = el("div", "np-row");
+    r2.appendChild(npBtn("VolumeDown", "Volume down", !active, function () {
+      actVolume(playerVolume - 0.1);
+    }));
+    var vbar = el("div", "np-prog" + (active ? "" : " np-disabled"));
+    var vfill = el("div", "np-fill");
+    vfill.style.width = (playerVolume * 100).toFixed(1) + "%";
+    vbar.appendChild(vfill);
+    if (active) {
+      vbar.title = "Set volume";
+      vbar.addEventListener("click", function (ev) {
+        var rect = vbar.getBoundingClientRect();
+        if (!rect || !rect.width) return;
+        actVolume(((ev.clientX || 0) - rect.left) / rect.width);
+      });
+    }
+    r2.appendChild(vbar);
+    r2.appendChild(npBtn("VolumeUp", "Volume up", !active, function () {
+      actVolume(playerVolume + 0.1);
+    }));
+    ctrl.appendChild(r2);
+
+    playerBox.appendChild(ctrl);
+  }
+
+  // one control call; a 401 refreshes once and retries (same rule as the
+  // reads), a dead refresh token carries e.dead
+  function playerPut(path, params) {
+    var q = "";
+    for (var k in (params || {})) {
+      if (!params.hasOwnProperty(k)) continue;
+      q += (q ? "&" : "") + encodeURIComponent(k) + "=" + encodeURIComponent(params[k]);
+    }
+    return authedFetch(PLAYER_URL + path + (q ? "?" + q : ""), { method: "PUT" }, true);
+  }
+
+  // toggle on the freshest known state, then re-poll to pick up the new icon
+  function actPlayPause() {
+    var playing = !!(playerState && playerState.is_playing);
+    return playerPut(playing ? "/pause" : "/play", {}).then(fetchPlayerState).catch(onPlayerError);
+  }
+  function actNext() { return playerPut("/next").then(fetchPlayerState).catch(onPlayerError); }
+  function actPrev() { return playerPut("/previous").then(fetchPlayerState).catch(onPlayerError); }
+  function actSeek(ms) {
+    var it = playerState && playerState.item;
+    if (it && it.duration_ms) ms = Math.max(0, Math.min(ms, it.duration_ms));
+    return playerPut("/position", { position_ms: Math.round(ms) }).then(fetchPlayerState).catch(onPlayerError);
+  }
+  function actSeekOffset(deltaMs) {
+    var cur = playerState && typeof playerState.progress_ms === "number" ? playerState.progress_ms : 0;
+    return actSeek(cur + deltaMs);
+  }
+  function actVolume(v01) {
+    var v = Math.max(0, Math.min(1, v01));
+    playerVolume = v; // the bar reflects the last value we asked for
+    return playerPut("/volume", { volume_percent: Math.round(v * 100) }).then(fetchPlayerState).catch(onPlayerError);
+  }
+  function actShuffle(on) {
+    return playerPut("/shuffle", { state: !!on }).then(fetchPlayerState).catch(onPlayerError);
+  }
+  // repeat cycles off -> context -> track -> off (the API's three states)
+  function actRepeatCycle() {
+    var mode = (playerState && playerState.repeat_state) || "off";
+    var next = mode === "off" ? "context" : (mode === "context" ? "track" : "off");
+    return playerPut("/repeat", { state: next }).then(fetchPlayerState).catch(onPlayerError);
   }
 
   // single-flight refresh: a /me 401 and a /me/player 401 can land at the
@@ -674,7 +815,7 @@
       tokenIsFresh: tokenIsFresh,
       pkceVerifier: pkceVerifier,
       pkceChallenge: pkceChallenge,
-      // player (task 106 display; controls added in task 107)
+      // player: task 106 display + task 107 controls
       authedFetch: authedFetch,
       fetchPlayerState: fetchPlayerState,
       renderPlayer: renderPlayer,
@@ -682,6 +823,15 @@
       stopPlayer: stopPlayer,
       playerArtwork: playerArtwork,
       fmtTime: fmtTime,
+      playerPut: playerPut,
+      actPlayPause: actPlayPause,
+      actNext: actNext,
+      actPrev: actPrev,
+      actSeek: actSeek,
+      actSeekOffset: actSeekOffset,
+      actVolume: actVolume,
+      actShuffle: actShuffle,
+      actRepeatCycle: actRepeatCycle,
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY },
       config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL }
     };
