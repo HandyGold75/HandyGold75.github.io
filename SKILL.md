@@ -31,7 +31,8 @@ If this file and the code disagree, the code wins — then fix this file.
 │   ├── assets/         # Images, in subfolders named after the page that uses them
 │   │   ├── Contact/    # PNG icons: GitHub, Steam, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
-│   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg; shared SVG icons (Play, Pause, Next, Back, SeekBackward/Forward, VolumeUp/Down, Shuffle, Repeat, Power, Info, Load, Pin, Enabled, Disabled, Yes, No, Trash, Power/0..9.svg) — e.g. for the Spotify controls
+│   │   ├── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
+│   │   └── Spotify/    # SVG icons for the Spotify widget: Play, Pause, Next, Back, SeekBackward/Forward, VolumeUp/Down, Shuffle, Repeat, Power, Info, Load, Pin, Enabled, Disabled, Yes, No, Trash, Power/0..9.svg
 │   └── fonts/
 │       ├── OpenDyslexic/  # R/B/I/BI .otf — body font
 │       └── Hack/          # regular/bold/italic/bolditalic .woff2 — monospace accent
@@ -179,7 +180,7 @@ Fully client-side plan (owner-approved scope — Spotify only, no Sonos API, no 
 4. **Controls:** `PUT https://api.spotify.com/v1/me/player/play | pause | next | previous` (optional later: volume via `PUT /v1/me/player/volume`, seek via `PUT /v1/me/player/position`).
 5. **401 handling (critical):** access tokens expire after ~1 h — but PKCE gives a **refresh token**, so on 401 refresh it (`grant_type=refresh_token`) and retry once. Only if the refresh also fails (revoked, or the app's refresh-token lifetime ran out) clear the stored tokens and show a "Connect again" button that re-runs the authorize flow.
 6. **No device connected:** Spotify returns `404` for `/me/player` when nothing is playing → show an idle state ("Nothing playing / Connect a device"), not an error.
-7. Keep the **entire widget in one self-contained JS file** (`pages/Spotify/spotify.js` + a `#spotify-widget` container in `pages/Spotify/spotify.html`) so it can be swapped/removed without touching anything else. Auth-widget styles live in `docs/style.css` under the "spotify page" section. Dev/test seam: `window.__spotify` (drivable by a node harness like the games' `__asnake`/`__apong`).
+7. Keep the **entire widget in one self-contained JS file** (`pages/Spotify/spotify.js` + a `#spotify-widget` container in `pages/Spotify/spotify.html`) so it can be swapped/removed without touching anything else. Auth-widget styles live in `docs/style.css` under the "spotify page" section. Widget icons (play/pause/next/... + `Power/0..9.svg`) live in `docs/assets/Spotify/` (restored from the old site; referenced as `../../docs/assets/Spotify/<icon>.svg` from the page). Dev/test seam: `window.__spotify` (drivable by a node harness like the games' `__asnake`/`__apong`).
 8. Spotify Web API is HTTPS + CORS-enabled → fetch directly from the page origin; GitHub Pages (https) is fine. PKCE (WebCrypto SHA-256 + random bytes) needs a **secure context** — both `https://www.handygold75.com` and `http://localhost` qualify.
 
 ### 4.5 Git & deploy
