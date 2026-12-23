@@ -31,7 +31,7 @@ If this file and the code disagree, the code wins — then fix this file.
 │   ├── assets/         # Images, in subfolders named after the page that uses them
 │   │   ├── Contact/    # PNG icons: GitHub, Steam, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
-│   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
+│   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg; shared SVG icons (Play, Pause, Next, Back, SeekBackward/Forward, VolumeUp/Down, Shuffle, Repeat, Power, Info, Load, Pin, Enabled, Disabled, Yes, No, Trash, Power/0..9.svg) — e.g. for the Spotify controls
 │   └── fonts/
 │       ├── OpenDyslexic/  # R/B/I/BI .otf — body font
 │       └── Hack/          # regular/bold/italic/bolditalic .woff2 — monospace accent
