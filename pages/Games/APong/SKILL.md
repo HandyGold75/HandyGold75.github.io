@@ -54,16 +54,26 @@ number of walls are both dynamic** — 2 (rectangle, the classic layout), 3
   `attachPaddlesToWalls()` re-binds paddles to their wall on every mode
   change; `setWalls(defs)` (dev hook) reconfigures the field on the fly.
 
-Scoring is **per wall**: the ball passing an edge scores the opposite wall
-(`state.scores[wall]`; the opposite wall is found via the wall normals —
-`oppositeWall()`); paddles sharing a wall score together. The scoreboard is
-**dynamic** (`buildScoreboard`, task 82): one block per wall that carries a
-paddle — two in the rectangle (the side walls; top/bottom are stationary and
-score nothing), three in the triangle, four in the square — with labels from
-`sideLabel()` ("YOU"/"CPU n" in CPU modes, "PLAYER n" in VS).
-`window.__apong` exposes the live state/slots/walls +
-`registerMode`/`setMode` + `setWalls` for the test harness (and for future
-multiplayer/dev work).
+Lives are **per wall** (task 103, replacing the old point system): the ball
+passing an edge is a **miss** — the wall it got PAST loses one life
+(`state.lives[wall]`; the wall id is the escape wall itself, no more
+"opposite wall" indirection at the call site — `oppositeWall()` is still
+used to pick the *serve* target). The match is won by the **last wall whose
+lives are above zero** (`liveWalls()`): in a 2-paddle game that's the classic
+first-to-0 game (human wins when the CPU wall's lives hit 0). In a
+3/4-paddle game, a wall whose lives hit 0 is **solidified** (`solidifyWall()`:
+its paddles are removed from the wall, its slots are marked `inactive`, and
+the wall becomes `solid`) — the ball now bounces off its full face — and play
+continues until exactly one wall is left. A solid wall keeps its scoreboard
+block (showing 0 lives, label "Wall") for the rest of the match; `startGame`/
+`resetGame` undo any solidification. The scoreboard is **dynamic**
+(`buildScoreboard`, task 82): one block per wall that carries a paddle **or**
+is solid — two in the rectangle (the side walls; top/bottom are stationary and
+take no lives), three in the triangle, four in the square — with labels from
+`sideLabel()` ("YOU"/"CPU n" in CPU modes, "PLAYER n" in VS, "Wall" for a
+solidified wall). `window.__apong` exposes the live state/slots/walls +
+`registerMode`/`setMode` + `setWalls` + `setLives` for the test harness (and
+for future multiplayer/dev work).
 
 ## Before you work on a task
 
@@ -78,11 +88,11 @@ The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`; co
 | Skill | Behavior | Where |
 |---|---|---|
 | Serve countdown | `prepareServe()` sets `state.serveTimer = 55` (~0.9 s); ball blinks in the center, then `launchBall()` fires it at a random angle in ±54° | `prepareServe`, `launchBall` |
-| Scoring | First to `WIN_SCORE` (7) wins; the loser serves the next point (`state.serveTo`) | `pointScored` |
+| Lives (task 103) | A ball past an edge is a miss: that wall loses a life (it started with `START_LIVES`, the toolbar "Lives" selector). A wall at 0 lives in a 2-pad game ends the match (the other wall wins); in a 3/4-pad game the wall is **solidified** (paddle gone, ball bounces off its full face) and play continues until one wall is left | `pointScored`, `solidifyWall`, `liveWalls`, `setLives` |
 | Paddle returns | Contact point on the paddle maps to a return angle of up to ±50°; ball speed gains `speedUp` (0.22) per hit, capped at `maxSpeed` (12.5) | `paddleHit` |
 | Paddle momentum | A moving paddle adds up to `MOMENTUM.maxPunch` (2.6) to the ball's `vy` (`paddleDeltaAtHit` × `transfer` 0.22); total speed is re-clamped to `maxSpeed` so extreme/flicking velocities can't be abused. A small `ball.spin` (punch × `MOMENTUM.spinFactor` 0.06, decaying × `MOMENTUM.decay` 0.98 per frame — a bit stronger and ~2× longer-lasting than the original 0.05/0.96, task 87) makes the ball curve in flight, cleared on every hit and serve | `paddleHit`, `updateBall` |
 | Wall bounces | Driven by the `walls` registry: an attached-paddle (active) wall is handled by its paddle; a wall with nothing attached reflects off its full face (top/bottom today) so the ball never escapes | `updateBall`, `paddleCollision`, `stationaryBounce` |
-| Game over | Overlay with final score; Space or “Play again” starts a new match | `pointScored`, `startGame` |
+| Game over | Overlay with "Final lives <line>" (one number per paddle/solid wall); Space or “Play again” starts a new match (restores any solidified wall) | `pointScored`, `startGame` |
 | Pause/resume | Space toggles pause mid-rally or mid-serve; resume restores the correct state | `togglePauseOrStart`, `resumeGame` |
 | Full restart | R returns to the ready screen at any time | `resetGame` |
 | Save state (automatic, task 98) | One `localStorage` slot, no user controls — written on every pause, every ~15 s while a rally/serve is in flight, and when the tab is hidden/closed; cleared on game over and on a new match; on page load a saved game is restored straight into the paused state (mirrors ASnake task 64) | `saveState`, `clearSave`, `restoreState`, §1.5 |
@@ -100,22 +110,25 @@ timestamp), and when the tab is hidden or closed (`visibilitychange` /
 - **Cleared:** on game over (`pointScored`), on a new match (`startGame`),
   and by a mid-rally `applyMode` game-over refresh — a lost match is never
   resumed later.
-- **The save payload:** `{ mode, scores, serveWall, serveTimer, rally, ball:
-  {x, y, vx, vy, speed, spin}, paddles: [off…] }`. Wall geometry is **not**
-  saved — it is mode-derived, so the restore re-derives it from the current
-  mode/field. The ball is clamped into the canvas and every paddle `off` into
-  its wall's playable span on restore.
+- **The save payload:** `{ mode, lives, solid, serveWall, serveTimer, rally, ball:
+  {x, y, vx, vy, speed, spin}, paddles: [off…] }` (`solid` = the wall ids that
+  were solidified mid-match, task 103). Wall geometry is **not** saved — it is
+  mode-derived, so the restore re-derives it from the current mode/field. The
+  ball is clamped into the canvas and every paddle `off` into its wall's
+  playable span on restore. Saves from before task 103 (a `scores` array
+  instead of `lives`) are still accepted — they just start the restored match
+  at full `START_LIVES` instead of losing the point tally.
 - **The restore:** on page load, before the first frame
   (`if (!restoreState()) resetGame()`). A saved game **always** comes back
   **paused** (the PAUSED overlay), exactly like ASnake: a saved serve
   countdown resumes its countdown (`serveTimer > 0` → `SERVE`), a saved rally
   resumes the rally with the ball's exact position and velocity. A restore
   *consumes* the save (clears the slot; the next pause re-saves it).
-- **Defensive restore:** mode must be `playing`/`serve`/`paused`, scores must
-  be `walls.length` non-negative integers, paddles must be one finite number
-  per slot, and the ball finite. A save from a different paddle count, or
-  corrupt JSON, is dropped (the slot is cleared) and a fresh game starts —
-  the save can never crash or break the page.
+- **Defensive restore:** mode must be `playing`/`serve`/`paused`, `lives` must
+  be `walls.length` non-negative integers, `paddles` one finite number per
+  slot, and the ball finite. A save from a different paddle count, or corrupt
+  JSON, is dropped (the slot is cleared) and a fresh game starts — the save
+  can never crash or break the page.
 - **Dev hook:** `window.__apong.save` / `.clearSave` / `.restore` expose the
   three functions for the harness; `apong-test.js` §16 drives the full
   lifecycle (no-save states, pause → save → restore → paused, new game / game
@@ -142,9 +155,9 @@ Every CPU paddle runs the same wall-aware brain (`updateCpuPaddle`) with its pre
 - **Rally ramp** — every 6th human hit, each CPU's speed grows by its preset's `ramp`, capped at `speedCap`, to keep long rallies tense.
 - **Hard-mode strategies (task 84)** — the `expert` preset (shown as "Hard") additionally carries `strategyChance` (0.45): after *every* hit (in `paddleHit`), each CPU rolls its plan for the next incoming ball — usually a **plain return**, sometimes an **edge bounce** or a **flick**, each on a random edge side (`{ type, side }` stored on the paddle as `p.strategy`; presets without `strategyChance` never roll, so Easy/Medium/VS are unaffected). While the ball is incoming the brain projects where it will cross the wall (along-wall scalar), then: *edge* parks the paddle on the landing spot offset by ±PADDLE_H/2 so the ball hits the paddle's **edge** (a steep ~42–50° return); *flick* leads that edge point by up to 30px in the travel direction so the paddle is **still moving at contact** — the paddle-momentum punch then adds spin on top of the deflection. `apong-test.js` §14 exercises the re-roll, both aims and the steep edge return.
 
-## 4. Mode selector (`#difficulty`) + paddle-count selector (`#paddles`)
+## 4. Mode selector (`#difficulty`) + paddle-count selector (`#paddles`) + lives selector (`#lives`)
 
-Two selectors combine into one mode (task 82 / 52): **Mode** (`#difficulty`) picks the brain, **Paddles** (`#paddles`, 2/3/4) picks the field shape and paddle count. `computeModeKey(modeBase, count)` maps the pair onto a `MODES` key: count 2 → the classic key; count 3/4 + CPU mode → the generated `cpu-3-<base>` / `cpu-4-<base>` key (1 human on wall 0 with the base's human schemes, the rest CPU on walls 1..n-1 with the base's CPU brain — created once at load, not per selection); count 3/4 + VS → `tri3v` / `sq4v` (all paddles human). Both are applied live via `applyMode()` (safe mid-rally; on game over it refreshes the overlay).
+Two selectors combine into one mode (task 82 / 52): **Mode** (`#difficulty`) picks the brain, **Paddles** (`#paddles`, 2/3/4) picks the field shape and paddle count. A third toolbar selector, **Lives** (`#lives`, 3/5/7/10, default 7, task 103), sets `START_LIVES` — how many lives each side starts with (it applies to the next match, never to one in progress; clamped 1–10, dev hook `setLives`). `computeModeKey(modeBase, count)` maps the pair onto a `MODES` key: count 2 → the classic key; count 3/4 + CPU mode → the generated `cpu-3-<base>` / `cpu-4-<base>` key (1 human on wall 0 with the base's human schemes, the rest CPU on walls 1..n-1 with the base's CPU brain — created once at load, not per selection); count 3/4 + VS → `tri3v` / `sq4v` (all paddles human). Both are applied live via `applyMode()` (safe mid-rally; on game over it refreshes the overlay).
 
 Base (2-pad) modes:
 
@@ -183,8 +196,9 @@ The theme selector and its four non-gold themes were removed (task 94): the game
 
 ## 8. Tunables (change here, not in logic)
 
-- Constants at the top of `game.js`: `PADDLE_W` (12), `PADDLE_H` (90), `PADDLE_MARGIN` (18), `BALL_R` (8), `WIN_SCORE` (7), `PADDLE_SPEED` (7.5), `ball.speedUp` (0.22), `ball.maxSpeed` (12.5).
+- Constants at the top of `game.js`: `PADDLE_W` (12), `PADDLE_H` (90), `PADDLE_MARGIN` (18), `BALL_R` (8), `PADDLE_SPEED` (7.5), `ball.speedUp` (0.22), `ball.maxSpeed` (12.5). (`START_LIVES` is a `let` set by the Lives selector — see below.)
 - `MOMENTUM` table (paddle-momentum transfer, punch cap, spin factor/decay — the curve: task 87 set `spinFactor` 0.06 and `decay` 0.98).
+- `START_LIVES` (default 7; the toolbar "Lives" selector, clamped 1–10, task 103).
 - `SCHEMES` table (control schemes: key mappings + CPU brains) and `MODES` table (modes = lists of `{schemes, wall}` slots).
 - `DIFFICULTIES` table (CPU brain + serve behavior per preset, incl. `returnToCenter` and `strategyChance` — the hard/expert strategy roll, task 84).
 
@@ -192,6 +206,6 @@ The theme selector and its four non-gold themes were removed (task 94): the game
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/APong/APong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84), the **curve/spin effect** (stronger, longer-lasting decay, task 87), and the **automatic save state** (pause → save → restore-as-paused, clear on new game / game over, mid-serve countdown survival, mismatched/corrupt fallback, tab-leave saves — task 98). Keep it passing when changing game logic.
+- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: mode building, scheme key routing, **life-system misses** (the escaped wall loses a life), game over (last wall standing), the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), the **3/4-pad wall geometry** (triangle/square shapes, slanted-wall reflection, oriented hits, N-wall misses), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84), the **curve/spin effect** (stronger, longer-lasting decay, task 87), the **automatic save state** (pause → save → restore-as-paused, clear on new game / game over, mid-serve countdown survival, mismatched/corrupt fallback, tab-leave saves — task 98), and the **life system** (per-wall lives, solidified walls in 3-pad mode, game over when one wall is left, `setLives` clamping/mid-match immunity, legacy-score saves — task 103). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

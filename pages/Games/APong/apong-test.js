@@ -223,39 +223,42 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("Easy CPU stays put while the ball moves away", sl()[1].off === y1);
 }
 
-// --- 6: scoring is per wall; ball past an edge scores the opposite wall ---
+// --- 6: a miss costs the ESCAPED wall a life (task 103); it does not end the
+// match while that wall still has lives ---
 {
   api.setMode("medium");
   api.start();
   pump(60);
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   st().mode = "playing";
   api.ball.x = 780; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0;
   pump(5);
-  check("ball past right edge -> wall 0 scores", st().scores[0] === 1 && st().scores[1] === 0);
+  check("ball past right edge -> wall 1 (the missed wall) loses a life", st().lives[1] === 6 && st().lives[0] === 7);
   st().mode = "playing";
   api.ball.x = 15; api.ball.y = 250; api.ball.vx = -10; api.ball.vy = 0;
   pump(5);
-  check("ball past left edge -> wall 1 scores", st().scores[0] === 1 && st().scores[1] === 1);
-  check("scores render on the scoreboard", label("score-0") === "1" && label("score-1") === "1");
+  check("ball past left edge -> wall 0 loses a life (the other side keeps its lives)", st().lives[0] === 6 && st().lives[1] === 6);
+  check("the match continues while lives remain", st().mode === "serve");
+  check("lives render on the scoreboard", label("score-0") === "6" && label("score-1") === "6");
 }
 
-// --- 7: game over at 7, win title per wall ---
+// --- 7: game over when the last opponent wall's lives hit 0 ---
 {
   api.setMode("medium");
   api.start();
-  st().scores = [6, 0];
+  st().lives = [7, 1]; // the CPU is one life from falling
   st().mode = "playing";
-  api.ball.x = 780; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0;
+  api.ball.x = 780; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0; // wall 1 escapes -> 0 lives
   pump(5);
-  check("wall 0 reaches 7 -> game over", st().mode === "game_over");
+  check("the CPU wall's last life is gone -> game over", st().mode === "game_over");
+  check("the human wall (the only live wall left) wins", st().winnerWall === 0);
   check("win title 'YOU WIN!'", label("overlay-title") === "YOU WIN!");
   api.start();
-  st().scores = [0, 6];
+  st().lives = [1, 7];
   st().mode = "playing";
-  api.ball.x = 15; api.ball.y = 250; api.ball.vx = -10; api.ball.vy = 0;
+  api.ball.x = 15; api.ball.y = 250; api.ball.vx = -10; api.ball.vy = 0; // wall 0 escapes -> 0 lives
   pump(5);
-  check("wall 1 reaches 7 -> game over", st().mode === "game_over");
+  check("the human wall's last life is gone -> game over", st().mode === "game_over");
   check("win title 'CPU WINS'", label("overlay-title") === "CPU WINS");
 }
 
@@ -279,12 +282,12 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("3-paddle: human hit sent the ball right", api.ball.vx > 0);
   check("3-paddle: both CPUs have a reaction delay now", sl()[1].reactTimer > 0 && sl()[2].reactTimer > 0);
   // The ball escapes past the right edge: the shared wall (wall 1) gets it.
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   st().mode = "playing";
   setY(sl()[1], 45); setY(sl()[2], 45); // deterministic: CPUs parked away from the ball
   api.ball.x = 790; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0;
   pump(3);
-  check("3-paddle: point scored to the wall the ball passed", st().scores[0] === 1 && st().scores[1] === 0);
+  check("3-paddle: a miss costs the ESCAPED wall (wall 1) a life", st().lives[1] === 6 && st().lives[0] === 7);
   check("3-paddle: paddles still drawn each frame", ctxCalls.fillRect.length > 0);
 }
 
@@ -336,7 +339,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
 
   // Stationary walls: top/bottom have no paddle attached, so the ball bounces
   // off their full face (the normal top/bottom bounce, now via the registry).
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   st().mode = "playing";
   api.ball.x = 400; api.ball.y = 160; api.ball.vx = 0; api.ball.vy = -10; api.ball.spin = 0; // just inside the top wall (y=150)
   pump(1);
@@ -365,10 +368,10 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.setMode("onewall");
   check("both paddles attach to wall 0; wall 1 has nothing attached", ws()[0].paddles.length === 2 && ws()[1].paddles.length === 0);
   st().mode = "playing";
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   api.ball.x = 770; api.ball.y = 250; api.ball.vx = 10; api.ball.vy = 0; api.ball.spin = 0;
   pump(3);
-  check("unattached right wall: ball bounces off (no point, still playing)", st().scores[0] === 0 && st().mode === "playing");
+  check("unattached right wall: ball bounces off (no life lost, still playing)", st().lives[1] === 7 && st().mode === "playing");
   check("unattached right wall: ball now moving left (reflected)", api.ball.vx < 0);
 }
 
@@ -414,14 +417,14 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   tw = api.walls();
   check("slantbounce: upper slant is stationary (no paddle); base + lower slant have one each",
     tw[1].paddles.length === 0 && tw[0].paddles.length === 1 && tw[2].paddles.length === 1);
-  st().scores = [0, 0, 0];
+  st().lives = [7, 7, 7];
   st().mode = "playing";
   // Ball well inside the triangle, aimed up toward the upper slant. It reaches
   // the slant's full face mid-pump and must bounce — not exit.
   api.ball.x = 440; api.ball.y = 260; api.ball.vx = 0; api.ball.vy = -6; api.ball.spin = 0;
   pump(10); // the ball reaches the slant face mid-pump (the base/lower paddles are far away)
   const wantUp = reflected(0, -6, tw[1]);
-  check("slanted wall: a ball aimed at the upper slant reflects (stays in play, no score)", st().mode === "playing" && st().scores[1] === 0);
+  check("slanted wall: a ball aimed at the upper slant reflects (stays in play, no life lost)", st().mode === "playing" && st().lives[1] === 7);
   check("slanted wall: reflection matches v - 2(v.n)n (upper slant)", near(api.ball.vx, wantUp.x, 0.01) && near(api.ball.vy, wantUp.y, 0.01));
   check("slanted wall: reflected ball moves away from the slant (v.n < 0)", (api.ball.vx * tw[1].nx + api.ball.vy * tw[1].ny) < 0);
   // Now the LOWER slant is the stationary wall: a second registered mode with
@@ -466,14 +469,14 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // it, through the slant's middle, so it escapes and scores the opposite wall.
   tw = api.walls();
   setY(sl()[1], tw[1].len - 5);
-  st().scores = [0, 0, 0];
+  st().lives = [7, 7, 7];
   st().mode = "playing";
   api.ball.x = slantMid[0] - tw[1].nx * 10; // 10px inside the triangle
   api.ball.y = slantMid[1] - tw[1].ny * 10;
   api.ball.vx = tw[1].nx * 6; api.ball.vy = tw[1].ny * 6; api.ball.spin = 0; // toward the slant
   pump(8); // crosses the slant (the parked paddle is near the apex, far away) and escapes
-  check("N-wall scoring (triangle): a miss through the upper slant scores the base (wall 0, the opposite-wall tie-break)",
-    st().scores[0] === 1 && st().scores[1] === 0 && st().scores[2] === 0);
+  check("N-wall miss (triangle): the ball's escape costs the ESCAPED wall (the upper slant, wall 1) a life",
+    st().lives[1] === 6 && st().lives[0] === 7 && st().lives[2] === 7);
 
   // -- The square: same generic physics on 4 walls, N-wall scoring --
   api.setMode("sq4");
@@ -486,13 +489,13 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // 5) and send the ball through the top wall's RIGHT side (x=600, clear of
   // the paddle's span) so it escapes rather than being saved.
   setY(sl()[1], 5);
-  st().scores = new Array(4).fill(0); // resize to the 4-wall field
+  st().lives = new Array(4).fill(7); // resize to the 4-wall field
   st().mode = "playing";
   api.ball.x = 600; api.ball.y = 18 + 10; // 10px inside the top wall, at x=600 (right of the paddle)
   api.ball.vx = 0; api.ball.vy = -6; api.ball.spin = 0;
   pump(6); // crosses the top wall and escapes
-  check("N-wall scoring (square): a miss through the top wall scores the bottom wall (opposite)",
-    st().scores[3] === 1 && st().scores[0] === 0 && st().scores[1] === 0 && st().scores[2] === 0);
+  check("N-wall miss (square): the ball's escape costs the top wall (wall 1) a life",
+    st().lives[1] === 6 && st().lives[0] === 7 && st().lives[2] === 7 && st().lives[3] === 7);
   // A hit by the right-wall paddle (wall 2): park it at the wall's middle and
   // send the ball into it — the return is along the wall's inward normal
   // (leftward, -x), a horizontal return, but via the generic oriented path.
@@ -574,10 +577,10 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("4-pad: scoreboard four blocks (You / CPU / CPU 2 / CPU 3)", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2" && label("score-label-3") === "CPU 3");
   check("4-pad: every CPU uses the chosen brain (expert)", sl()[1].preset === "expert" && sl()[2].preset === "expert" && sl()[3].preset === "expert");
 
-  // The score values render on every block, one number per wall.
-  api.state.scores = [1, 2, 3, 4];
-  api.setMode("cpu-4-expert"); // re-run applyMode -> updateScores renders the live scores
-  check("scores render on the 4-block scoreboard", label("score-0") === "1" && label("score-1") === "2" && label("score-2") === "3" && label("score-3") === "4");
+  // The life values render on every block, one number per wall.
+  api.state.lives = [1, 2, 3, 4];
+  api.setMode("cpu-4-expert"); // re-run applyMode -> updateScores renders the live lives
+  check("lives render on the 4-block scoreboard", label("score-0") === "1" && label("score-1") === "2" && label("score-2") === "3" && label("score-3") === "4");
 
   // VS with more paddles = every paddle human, labelled Player 1..n.
   api.setMode("tri3v");
@@ -605,7 +608,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   const shapes = [];
   for (let i = 0; i < 60; i++) {
     st().mode = "playing";
-    st().scores = [0, 0];
+    st().lives = [7, 7];
     api.ball.x = 30; api.ball.y = 400; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0; // left -> hits human
     setY(sl()[0], 250); // human paddle right in front of the ball -> hit this frame
     cpu.reactTimer = 0; cpu.strategy = null;
@@ -626,7 +629,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   const cpuE = sl()[1];
   for (let i = 0; i < 10; i++) {
     st().mode = "playing";
-    st().scores = [0, 0];
+    st().lives = [7, 7];
     api.ball.x = 30; api.ball.y = 400; api.ball.vx = -6; api.ball.vy = 0; api.ball.spin = 0;
     setY(sl()[0], 250);
     cpuE.reactTimer = 0; cpuE.strategy = null;
@@ -641,7 +644,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.setMode("expert");
   const cpuH = sl()[1];
   st().mode = "playing";
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
   cpuH.reactTimer = 0; cpuH.error = 0;
   cpuH.strategy = { type: "edge", side: 1 };
@@ -653,7 +656,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // its travel direction, so it settles 30 higher (off ≈ 325) than the edge
   // commit (295) — the ball is still ~60 frames away, so no contact yet.
   st().mode = "playing";
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
   cpuH.reactTimer = 0; cpuH.error = 0;
   cpuH.strategy = { type: "flick", side: 1 };
@@ -669,7 +672,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.setMode("expert");
   const cpuT = sl()[1];
   st().mode = "playing";
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = -1; api.ball.spin = 0; // after 40 frames the ball's off is 210 (it tracks the ball's current position)
   cpuT.reactTimer = 0; cpuT.error = 0;
   cpuT.strategy = null;
@@ -687,7 +690,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.setMode("expert");
   const cpuX = sl()[1];
   st().mode = "playing";
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   api.ball.x = 400; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; api.ball.spin = 0;
   cpuX.reactTimer = 0; cpuX.error = 0;
   cpuX.strategy = { type: "edge", side: 1 };
@@ -716,7 +719,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // (the old 0.05/0.96 reached only ≈1.8), and the spin is still alive after
   // 100 frames (the old 0.96 decay had already faded it to zero by ~frame 80).
   st().mode = "playing";
-  st().scores = [0, 0];
+  st().lives = [7, 7];
   api.ball.x = 390; api.ball.y = 210; api.ball.vx = 1.5; api.ball.vy = 0; api.ball.spin = 2 * api.momentum.spinFactor;
   pump(30);
   check("curve: a punch spin deflects noticeably (|vy| ≈ 2.7 after 30 frames, old constants ≈ 1.8)",
@@ -749,7 +752,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // a playing rally is saved on pause and the save carries the live state
   api.start(); // READY -> SERVE
   st().mode = "playing";
-  st().scores = [2, 1, 0, 0]; // per-wall scores (the default field has 4 walls)
+  st().lives = [2, 1, 7, 7]; // per-wall lives (the default field has 4 walls)
   st().rally = 9;
   api.ball.x = 300; api.ball.y = 250; api.ball.vx = -4; api.ball.vy = 1.5;
   api.ball.speed = 7.4; api.ball.spin = 0.05;
@@ -757,7 +760,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.save();
   const saved1 = JSON.parse(localStorage.getItem(SAVE));
   check("pause save exists while playing", !!saved1);
-  check("save carries scores", saved1.scores[0] === 2 && saved1.scores[1] === 1);
+  check("save carries lives", saved1.lives[0] === 2 && saved1.lives[1] === 1);
   check("save carries ball + paddle positions", saved1.ball.x === 300 && saved1.ball.y === 250 && saved1.paddles[0] === 140 && saved1.paddles[1] === 360);
 
   // the pause flow (the real key path): playing -> pause writes the save
@@ -771,10 +774,10 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
 
   // game over clears the save (a lost match is not resumed later)
   st().mode = "playing";
-  st().scores = [6, 3, 0, 0];
+  st().lives = [7, 3, 7, 7];
   api.save();
-  check("playing save exists before the winning point", !!localStorage.getItem(SAVE));
-  st().scores[0] = 7; // the match ends on the next score event
+  check("playing save exists before the match-deciding miss", !!localStorage.getItem(SAVE));
+  st().lives[1] = 1; // the CPU wall is one life from the end
   api.ball.x = 790; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; // past the right paddle
   pump(2);
   check("game over is reached", st().mode === "game_over");
@@ -783,7 +786,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   // restore: set up a known saved pause, then rehydrate (mirrors a page load)
   api.start();
   st().mode = "playing";
-  st().scores = [1, 4, 0, 0];
+  st().lives = [5, 2, 7, 7];
   st().rally = 3;
   api.ball.x = 500; api.ball.y = 300; api.ball.vx = 5; api.ball.vy = -2;
   api.ball.speed = 6.8; api.ball.spin = 0;
@@ -791,7 +794,7 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.save();
   check("restore returns true when a save exists", api.restore() === true);
   check("restored mode is paused", st().mode === "paused");
-  check("restored scores match", st().scores[0] === 1 && st().scores[1] === 4);
+  check("restored lives match", st().lives[0] === 5 && st().lives[1] === 2);
   check("restored ball matches", api.ball.x === 500 && api.ball.y === 300 && api.ball.vx === 5 && api.ball.vy === -2);
   check("restored paddles match", sl()[0].off === 200 && sl()[1].off === 330);
   check("a restore consumes the save", localStorage.getItem(SAVE) === null);
@@ -830,8 +833,8 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   st().mode = "playing";
   api.save();
   const mismatch = JSON.parse(localStorage.getItem(SAVE));
-  mismatch.paddles = [100, 200, 300, 400]; // 4 paddles, but the field has 2
-  mismatch.scores = [1, 2, 3, 4];
+  mismatch.paddles = [100, 200, 300, 400]; // 4 paddles, but the mode has 2 slots
+  mismatch.lives = [1, 2, 3, 4]; // from a 4-wall field
   localStorage.setItem(SAVE, JSON.stringify(mismatch));
   check("a mismatched paddle count falls back to a fresh game", api.restore() === false);
   check("the mismatched save is consumed (cleared)", localStorage.getItem(SAVE) === null);
@@ -857,6 +860,121 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   api.clearSave();
   unload.forEach((f) => f());
   check("beforeunload saves the live state", !!localStorage.getItem(SAVE));
+}
+
+// --- 17: task 103 — the life system (points are gone) ---
+// A miss costs the ESCAPED wall a life; in a 3/4-paddle game a wall whose
+// lives hit 0 becomes SOLID (the ball bounces off its full face) and the
+// match continues until one wall is left. The Lives toolbar selector sets
+// START_LIVES for the next match.
+{
+  const wById = (id) => api.walls().find((w) => w.wall === id);
+
+  // -- 3-paddle (cpu-3-medium): a wall losing its last life becomes solid --
+  // Triangle field: wall 0 = base (the human), wall 1 = upper slant,
+  // wall 2 = lower slant (both CPUs).
+  api.setMode("cpu-3-medium");
+  api.start();
+  st().lives = [7, 7, 1]; // the lower slant (wall 2) is one miss from going out
+  const tw = api.walls();
+  const lowMid = [(tw[2].ax + tw[2].bx) / 2, (tw[2].ay + tw[2].by) / 2];
+  st().mode = "playing";
+  api.ball.x = lowMid[0] + tw[2].nx * 40; // well past the lower slant (outside the field)
+  api.ball.y = lowMid[1] + tw[2].ny * 40;
+  api.ball.vx = tw[2].nx * 5; api.ball.vy = tw[2].ny * 5; api.ball.spin = 0;
+  pump(3);
+  check("3-pad: the escaped wall's last life is gone (lives [7,7,0])", st().lives[2] === 0 && st().lives[0] === 7 && st().lives[1] === 7);
+  check("3-pad: the match CONTINUES (not game over yet — 2 walls are left)", st().mode === "serve");
+  check("3-pad: the wall is solidified (its paddle was removed from the wall)", wById(2).solid === true && wById(2).paddles.length === 0);
+  const solidSlot = sl().find((p) => p.wall === 2);
+  check("3-pad: the solid wall's paddle slot is marked inactive (no more input/updates)", solidSlot.inactive === true);
+  check("3-pad: the scoreboard keeps the solid wall's block, labelled 'Wall', showing 0", label("score-label-2") === "Wall" && label("score-2") === "0");
+
+  // -- The solid wall now bounces like a full-face wall --
+  pump(60); // serve countdown -> playing
+  check("3-pad: the countdown ran (the game is playing again)", st().mode === "playing");
+  const mid2 = [(wById(2).ax + wById(2).bx) / 2, (wById(2).ay + wById(2).by) / 2];
+  api.ball.x = mid2[0] - wById(2).nx * 10;
+  api.ball.y = mid2[1] - wById(2).ny * 10;
+  api.ball.vx = wById(2).nx * 6; api.ball.vy = wById(2).ny * 6; api.ball.spin = 0; // into the solid wall
+  pump(3);
+  const vn = api.ball.vx * wById(2).nx + api.ball.vy * wById(2).ny;
+  check("3-pad: the ball bounces off the SOLID wall's full face", st().mode === "playing" && vn < 0);
+  check("3-pad: a bounce off the solid wall costs no life", st().lives[2] === 0);
+
+  // -- The game ends when only one wall is left --
+  st().lives[1] = 1; // the upper slant is now one miss from going out
+  st().mode = "playing";
+  const upMid = [(wById(1).ax + wById(1).bx) / 2, (wById(1).ay + wById(1).by) / 2];
+  api.ball.x = upMid[0] + wById(1).nx * 40; // well past the upper slant (outside)
+  api.ball.y = upMid[1] + wById(1).ny * 40;
+  api.ball.vx = wById(1).nx * 5; api.ball.vy = wById(1).ny * 5; api.ball.spin = 0;
+  pump(3);
+  check("3-pad: the second wall fell -> game over (only wall 0 is left)", st().mode === "game_over");
+  check("3-pad: the last standing wall (the human, wall 0) wins", st().winnerWall === 0 && label("overlay-title") === "YOU WIN!");
+  check("3-pad: the final line shows the solid wall at 0 (Final lives 7–0–0)", document.getElementById("overlay-text").innerHTML.includes("7–0–0"));
+
+  // -- A new game restores a solidified wall --
+  api.start();
+  check("3-pad: a new game un-solidifies the wall (its paddle is back)", wById(2).solid === false && wById(2).paddles.length === 1 && sl().find((p) => p.wall === 2).inactive === false);
+  check("3-pad: the scoreboard is back to You / CPU / CPU 2", label("score-label-0") === "You" && label("score-label-1") === "CPU" && label("score-label-2") === "CPU 2");
+
+  // -- 2-paddle: lives are set to the full starting value on (re)start --
+  api.setMode("medium"); // back to the rectangle for the next parts
+  api.start();
+  api.setMode("human"); // 2-paddle, both walls human
+  check("2-pad: both walls have their full starting lives again", st().lives[0] === 7 && st().lives[1] === 7);
+
+  // -- The Lives selector (setLives) --
+  api.reset(); // -> ready screen
+  api.setLives(5);
+  check("setLives: the ready screen shows the new starting lives (5)", st().lives[0] === 5 && st().lives[1] === 5);
+  api.start(); // lives stay at 5 (the chosen value)
+  st().lives = [4, 4]; // mid-match lives differ from the setting
+  api.setLives(3); // changing the selector mid-match must NOT change the match
+  check("setLives: a mid-match change does not alter the live match", st().lives[0] === 4 && st().lives[1] === 4);
+  api.setLives(0); // out-of-range input
+  check("setLives: out-of-range values are clamped and still don't touch a live match", st().lives[0] === 4 && st().lives[1] === 4);
+  st().mode = "ready";
+  api.setLives(100);
+  check("setLives: clamps to 10 when the ready screen is shown", st().lives[0] === 10 && st().lives[1] === 10);
+  api.setLives(7); // back to the default for the legacy-save check below
+
+  // -- Legacy (pre-task-103) saves carry scores, not lives --
+  const SAVE = "hg75_apong_save";
+  api.clearSave();
+  localStorage.setItem(SAVE, JSON.stringify({
+    mode: "playing",
+    scores: [3, 2, 0, 0], // the old shape (per WALL, 4 entries in the rectangle; no lives array)
+    serveWall: 1,
+    serveTimer: 0,
+    rally: 1,
+    ball: { x: 300, y: 400, vx: 4, vy: 0, speed: 6, spin: 0 },
+    paddles: [250, 400]
+  }));
+  check("a legacy save (scores, no lives) still restores", api.restore() === true);
+  check("a legacy save restarts the match at full lives (the current START_LIVES)", st().lives[0] === 7 && st().lives[1] === 7);
+  check("a legacy save restores paused, like any save", st().mode === "paused");
+
+  // -- The serve always goes toward the OPPOSITE wall of the one that missed --
+  api.setMode("cpu-3-medium");
+  api.start();
+  st().lives = [7, 7, 7];
+  const tw3 = api.walls();
+  const m3 = [(tw3[2].ax + tw3[2].bx) / 2, (tw3[2].ay + tw3[2].by) / 2];
+  st().mode = "playing";
+  api.ball.x = m3[0] + tw3[2].nx * 40;
+  api.ball.y = m3[1] + tw3[2].ny * 40;
+  api.ball.vx = tw3[2].nx * 5; api.ball.vy = tw3[2].ny * 5; api.ball.spin = 0; // miss through the lower slant (wall 2)
+  pump(3);
+  check("3-pad: after a non-decisive miss the game is serving again (match continues)", st().mode === "serve");
+  // The serve goes toward the opposite wall of the escaped one. In an
+  // equilateral triangle every other wall's normal is equally anti-parallel
+  // (dot −0.5), so the tie resolves to the first wall in the registry — wall 0,
+  // the base (the same tie-break the old scoring used). The serve direction
+  // must point along the base's outward normal, away from the missed slant.
+  const sdot = st().serveDir.x * tw3[0].nx + st().serveDir.y * tw3[0].ny;
+  check("3-pad: the serve goes toward the OPPOSITE wall of the miss (the base, by the anti-parallel tie-break)", sdot > 0.99);
 }
 
 console.log("== " + pass + " passed, " + fail + " failed ==");

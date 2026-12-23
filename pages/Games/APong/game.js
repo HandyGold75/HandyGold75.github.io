@@ -11,6 +11,7 @@ const scoreboardEl = document.getElementById("scoreboard");
 const controlsHintEl = document.getElementById("controls-hint");
 const difficultySelect = document.getElementById("difficulty");
 const paddleSelect = document.getElementById("paddles");
+const livesSelect = document.getElementById("lives");
 
 const W = canvas.width;
 const H = canvas.height;
@@ -19,7 +20,7 @@ const PADDLE_W = 12;
 const PADDLE_H = 90;
 const PADDLE_MARGIN = 18;
 const BALL_R = 8;
-const WIN_SCORE = 7;
+let START_LIVES = 7; // lives each side starts with (toolbar selector "Lives", task 103)
 const PADDLE_SPEED = 7.5; // human paddle travel, px per frame at 60fps
 const SAVE_KEY = "hg75_apong_save"; // automatic save slot (task 98; mirrors ASnake's hg75_asnake_save)
 
@@ -32,14 +33,19 @@ const STATE = {
 };
 
 // ---------- Game state ----------
-// Scores are per wall, sized to the current wall count: scores[w.wall] holds
-// that wall's total. A point goes to the wall the ball passed on the opposite
-// side (the geometrically opposite wall, see oppositeWall()); paddles sharing
-// a wall score together. The scoreboard shows one block per wall that has a
-// paddle (the two side walls in a rectangle, every wall in triangle/square).
+// Lives are per wall, sized to the current wall count: lives[w.wall] holds
+// that wall's remaining lives (it starts with START_LIVES). A point goes AGAINST
+// the wall the ball passed (the ball escaping through a wall is that wall's
+// miss); the match is won by the last wall whose lives are above zero — so in
+// a 2-paddle game the human wins when the CPU's lives hit 0, and in the
+// 3/4-paddle modes a wall whose lives hit 0 becomes a SOLID wall (its paddle
+// is gone; the ball bounces off its full face) and play continues until one
+// winner is left (task 103). The scoreboard shows one block per wall that has
+// a paddle or is solid (the two side walls in a rectangle, every wall in
+// triangle/square).
 const state = {
   mode: STATE.READY,
-  scores: [0, 0], // per-wall scores, sized to walls.length by startGame()
+  lives: [0, 0], // per-wall lives, sized to walls.length by startGame()
   serveWall: 1, // wall id the ball is served toward (loser-serve rule)
   serveDir: { x: 1, y: 0 }, // unit vector the serve is launched along (toward the serving wall)
   serveTimer: 0,
@@ -176,6 +182,7 @@ let slots = [];
 function makePaddle(wall) {
   return {
     wall,
+    inactive: false, // task 103: set when the wall solidifies (the paddle is out of play)
     off: 0, // paddle center's along-wall scalar (from the wall a-point); layoutPaddleCenter derives cx/cy
     voff: 0, // along-wall velocity
     prevOff: 0, // paddle-momentum source
@@ -199,7 +206,10 @@ function makePaddle(wall) {
 
 // (Re)build the paddles from the current mode's slots. Existing paddles are
 // kept (positions survive a mode switch); new ones are created, surplus are
-// dropped. Re-resolves schemes/brain and clears stale key state.
+// dropped. Re-resolves schemes/brain and clears stale key state. A paddle whose
+// wall was solidified mid-match (task 103) is out of play until its wall is
+// restored (startGame) — inactive paddles are skipped by update/collision/draw
+// but the slot survives so positions survive the mode switch.
 function buildSlots() {
   const mode = MODES[currentMode.value];
   if (!mode) return;
@@ -207,6 +217,7 @@ function buildSlots() {
   slots = mode.slots.map((spec, i) => {
     const p = prev[i] || makePaddle(spec.wall);
     p.wall = spec.wall;
+    p.inactive = false; // the slot is (re)used; a mid-match solidification is reset
     // The paddle sits at its wall's midpoint (along-wall scalar). Positions are
     // reset on each (re)build so a field-shape change (task 81) is always clean.
     const w = walls.find((x) => x.wall === spec.wall);
@@ -383,7 +394,9 @@ function attachPaddlesToWalls() {
   for (const w of walls) w.paddles.length = 0;
   for (const p of slots) {
     const w = walls.find((x) => x.wall === p.wall);
-    if (w) {
+    // A solidified wall (task 103) keeps NO paddle — the ball bounces off its
+    // full face. Its slot stays (marked inactive) until the wall is restored.
+    if (w && !w.solid) {
       w.paddles.push(p);
       p.ref = w;
     } else {
@@ -448,7 +461,11 @@ function buildScoreboard() {
   scoreboardEl.textContent = "";
   scoreEls = [];
   for (const w of walls) {
-    if (w.paddles.length === 0) continue; // stationary wall: no block
+    // A wall gets a block when it carries a paddle, or when it was solidified
+    // mid-match (task 103: its block stays, showing 0 lives, so the side that
+    // fell out is visible for the rest of the match). Stationary walls
+    // (rectangle top/bottom) never get a block.
+    if (w.paddles.length === 0 && !w.solid) continue;
     const block = document.createElement("div");
     block.className = "score-block";
     const labelEl = scoreElFor("score-label-" + w.wall, "score-label");
@@ -461,6 +478,15 @@ function buildScoreboard() {
 }
 function updateScoreLabels() {
   for (const e of scoreEls) e.label.textContent = sideLabel(e.wall);
+}
+
+// Re-render the scoreboard after a mid-match solidification (task 103): the
+// solidified wall's block must STAY (it now shows 0 lives), whereas a wall
+// with nothing attached in a freshly built field gets no block at all.
+function rebuildScoreboardAndLabels() {
+  buildScoreboard();
+  updateScoreLabels();
+  updateScores();
 }
 
 // The wall the ball passed on the opposite side: the wall whose outward normal
@@ -576,7 +602,7 @@ function rebuildKeyMap() {
 // null when no slot claims it.
 function mousePaddle() {
   for (const p of slots) {
-    if (p.kind === "human" && p.schemes.some((s) => s.mouse)) return p;
+    if (!p.inactive && p.kind === "human" && p.schemes.some((s) => s.mouse)) return p;
   }
   return null;
 }
@@ -587,6 +613,8 @@ const isCoopMode = () => slots.length > 0 && slots.every((p) => p.kind === "huma
 // the human wall is "You" (solo modes) or "Player n" (VS/co-op), every
 // CPU wall is "CPU n".
 function sideLabel(wall) {
+  const w = wallById(wall);
+  if (w && w.solid) return "Wall"; // out of play (task 103): a solid wall
   const p = slots.find((s) => s.wall === wall);
   if (p && p.kind === "human") {
     const n = slots.filter((s) => s.kind === "human").findIndex((s) => s === p) + 1;
@@ -609,11 +637,9 @@ function applyMode(name) {
   // modes (VS uses the "human" preset's 6.5).
   ball.baseSpeed = cpu ? DIFFICULTIES[cpu.preset].ballSpeed : mode.ballSpeed || 6;
   if (state.mode !== STATE.PLAYING) ball.speed = ball.baseSpeed;
-  // Side labels + scores (the scores array is sized to the wall count) + the
-  // game-over overlay refresh (a mode change is safe mid-rally).
-  buildScoreboard();
-  updateScoreLabels();
-  updateScores();
+  // Side labels + lives display (the lives array is sized to the wall count) +
+  // the game-over overlay refresh (a mode change is safe mid-rally).
+  rebuildScoreboardAndLabels();
   if (controlsHintEl) controlsHintEl.textContent = controlsHintText();
   if (state.mode === STATE.GAME_OVER) {
     clearSave(); // the lost match's save is gone (task 98)
@@ -625,11 +651,12 @@ function applyMode(name) {
   }
 }
 
-// "1–0–2–1" style final-score line, one number per scoring wall in order.
+// "6–7–0" style final line, one number per wall that takes lives (a paddle
+// wall, or a solidified wall that already fell to 0) in order.
 function scoreLine() {
   return walls
-    .filter((w) => w.paddles.length > 0)
-    .map((w) => state.scores[w.wall])
+    .filter((w) => w.paddles.length > 0 || w.solid)
+    .map((w) => state.lives[w.wall])
     .join("–");
 }
 
@@ -647,10 +674,13 @@ function controlsHintText() {
 }
 
 function winTitle(winnerWall) {
-  const coop = isCoopMode();
-  if (winnerWall === 0) return coop ? "PLAYER 1 WINS!" : "YOU WIN!";
+  const p = slots.find((s) => s.wall === winnerWall);
+  if (p && p.kind === "human") {
+    const n = slots.filter((s) => s.kind === "human").findIndex((s) => s === p) + 1;
+    return isCoopMode() ? "PLAYER " + n + " WINS!" : "YOU WIN!";
+  }
   const n = slots.filter((s) => s.kind === "cpu").findIndex((s) => s.wall === winnerWall) + 1;
-  return coop ? "PLAYER " + n + " WINS!" : (n > 1 ? "CPU " + n + " WINS" : "CPU WINS");
+  return n > 1 ? "CPU " + n + " WINS" : "CPU WINS";
 }
 
 const ball = {
@@ -748,19 +778,55 @@ startBtn.addEventListener("click", () => {
 
 // ---------- Flow control ----------
 function startGame() {
-  state.scores = new Array(walls.length).fill(0);
+  state.lives = new Array(walls.length).fill(START_LIVES);
   state.winnerWall = -1;
-  updateScores();
+  // A new match restores any wall a previous match solidified (task 103):
+  // its paddle comes back, so every wall is live again.
+  for (const w of walls) {
+    if (!w.solid) continue;
+    w.solid = false;
+    for (const p of slots) if (p.wall === w.wall) p.inactive = false;
+  }
+  // Re-attach in case a paddle was dropped when its wall solidified.
+  attachPaddlesToWalls();
+  rebuildScoreboardAndLabels();
   hideOverlay();
   prepareServe(wallById(1) || wallById(0));
   clearSave(); // a new game replaces any saved one (task 98)
 }
 
+// The walls still in the match (lives above zero). The match ends when exactly
+// one wall is left (task 103); walls that hit zero mid-match are solidified
+// instead, so the play can continue.
+const liveWalls = () => walls.filter(
+  (w) => (w.paddles.length > 0 || w.solid) && state.lives[w.wall] > 0
+);
+
+// A wall's last life is gone (task 103, >2-paddle games): remove its paddle(s)
+// and make the wall solid — the ball now bounces off its full face, and the
+// game continues until there is 1 winner. The scoreboard keeps the wall's
+// block (it shows 0 lives); its label becomes "Wall". The paddle objects stay
+// in `slots` (marked inactive) so positions survive if the wall is restored.
+function solidifyWall(w) {
+  w.solid = true;
+  w.paddles.length = 0;
+  for (const p of slots) if (p.wall === w.wall) { p.inactive = true; p.ref = null; }
+  rebuildScoreboardAndLabels();
+}
+
 function resetGame() {
   state.mode = STATE.READY;
-  state.scores = new Array(walls.length).fill(0);
+  state.lives = new Array(walls.length).fill(START_LIVES);
   state.winnerWall = -1;
-  updateScores();
+  // Ready screen shows a fresh field: undo any mid-match solidification
+  // (task 103), restoring every paddle.
+  for (const w of walls) {
+    if (!w.solid) continue;
+    w.solid = false;
+    for (const p of slots) if (p.wall === w.wall) p.inactive = false;
+  }
+  attachPaddlesToWalls();
+  rebuildScoreboardAndLabels();
   for (const p of slots) {
     const w = p.ref;
     p.off = w ? w.len / 2 : H / 2;
@@ -824,32 +890,65 @@ function launchBall() {
   state.mode = STATE.PLAYING;
 }
 
-function pointScored(winnerWall) {
-  if (winnerWall < 0 || winnerWall >= state.scores.length) state.scores = new Array(walls.length).fill(0);
-  state.scores[winnerWall]++;
+// Task 103: `escapedWall` is the wall the ball got PAST (its paddle missed).
+// That wall loses one life. When its lives hit zero in a 2-paddle game the
+// match is over (only two walls ever take lives there). In a 3/4-paddle game
+// the wall is solidified (the ball bounces off its full face from now on) and
+// the game continues until there is 1 winner. The next serve always goes
+// toward the opposite wall (the side that just won the point; loser-serve).
+function pointScored(escapedWall) {
+  if (escapedWall < 0 || escapedWall >= state.lives.length) {
+    state.lives = new Array(walls.length).fill(START_LIVES);
+  }
+  state.lives[escapedWall]--;
   updateScores();
 
-  const winner = state.scores.findIndex((s) => s >= WIN_SCORE);
-  if (winner >= 0) {
+  if (state.lives[escapedWall] > 0) {
+    // The wall that missed still has lives: the match continues. The serve
+    // goes toward the side that just WON the point (the loser "serves"), as
+    // before (oppositeWall: the geometrically opposite face).
+    prepareServe(oppositeWall(wallById(escapedWall)) || wallById(escapedWall) || wallById(1));
+    return;
+  }
+  // The escaped wall is out of lives. In a 2-paddle match (or whenever that
+  // leaves exactly one wall still alive) the match is over and the last
+  // standing wall wins. In a >2-paddle match the wall is solidified — the
+  // ball bounces off its full face from now on — and the match continues.
+  const live = liveWalls();
+  if (live.length === 1) {
     state.mode = STATE.GAME_OVER;
-    state.winnerWall = winner;
+    state.winnerWall = live[0] ? live[0].wall : escapedWall;
     ball.vx = 0;
     ball.vy = 0;
     ball.spin = 0;
     clearSave(); // a lost match is not saved (task 98)
     showOverlay(
-      winTitle(winner),
-      `Final score ${state.scores[0]} – ${state.scores[1]}`,
+      winTitle(state.winnerWall),
+      `Final lives ${scoreLine()}`,
       "Play again"
     );
   } else {
-    // The serve goes to the side that just scored.
-    prepareServe(wallById(winnerWall) || wallById(1));
+    const w = wallById(escapedWall);
+    if (w) solidifyWall(w);
+    prepareServe(oppositeWall(w || walls[0]) || (w || wallById(1)));
   }
 }
 
 function updateScores() {
-  for (const e of scoreEls) e.value.textContent = state.scores[e.wall] || 0;
+  for (const e of scoreEls) e.value.textContent = state.lives[e.wall] || 0;
+}
+
+// The "Lives" toolbar selector (task 103): sets how many lives each side
+// starts with. While a match is in progress the current lives are kept
+// (changing the setting mid-match would change the result); it applies to the
+// next match. Clamped to 1..10.
+function setLives(n) {
+  const v = Math.max(1, Math.min(10, parseInt(n, 10) || START_LIVES));
+  START_LIVES = v;
+  if (state.mode === STATE.READY || state.mode === STATE.GAME_OVER) {
+    state.lives = new Array(walls.length).fill(v);
+    updateScores();
+  }
 }
 
 // ---------- Automatic save (task 98): one localStorage slot, no user
@@ -857,15 +956,17 @@ function updateScores() {
 // while a rally or serve is in flight, and when the tab is hidden or closed;
 // cleared when the game is lost or a new match starts; on page load a saved
 // game is restored straight into the paused state. The restore is defensive:
-// mode, scores and every paddle position are validated against the current
-// field, and a save from a different paddle count (or corrupt data) falls
-// back to a fresh game. ----------
+// mode, lives, the solidified walls and every paddle position are validated
+// against the current field, and a save from a different paddle count (or
+// corrupt data) falls back to a fresh game. Saves from before task 103
+// (scores instead of lives) are accepted but start the match at full lives. ----------
 function saveState() {
   if (state.mode !== STATE.PLAYING && state.mode !== STATE.SERVE && state.mode !== STATE.PAUSED) return;
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       mode: state.mode,
-      scores: state.scores,
+      lives: state.lives,
+      solid: walls.filter((w) => w.solid).map((w) => w.wall),
       serveWall: state.serveWall,
       serveTimer: state.serveTimer,
       rally: state.rally,
@@ -887,22 +988,41 @@ function restoreState() {
     if (!raw) return false;
     const s = JSON.parse(raw);
     const okMode = s && (s.mode === STATE.PLAYING || s.mode === STATE.SERVE || s.mode === STATE.PAUSED);
-    const okScores = Array.isArray(s.scores) && s.scores.length === walls.length &&
+    // A save from BEFORE task 103 (or a tampered one) carries scores, not
+    // lives: accept either shape (a legacy save loses its point tally and
+    // restarts the match at full lives — the save can never crash the page).
+    const rawLives = s.lives;
+    const legacyScores = s.lives === undefined && Array.isArray(s.scores) && s.scores.length === walls.length &&
       s.scores.every((v) => Number.isInteger(v) && v >= 0);
+    const okLives = Array.isArray(rawLives) && rawLives.length === walls.length &&
+      rawLives.every((v) => Number.isInteger(v) && v >= 0);
     const okPaddles = Array.isArray(s.paddles) && s.paddles.length === slots.length &&
       s.paddles.every((v) => typeof v === "number" && Number.isFinite(v));
     const okBall = s.ball && typeof s.ball.x === "number" && typeof s.ball.y === "number";
     const okServe = typeof s.serveWall === "number" && s.serveWall >= 0 && s.serveWall < walls.length;
-    if (!okMode || !okScores || !okPaddles || !okBall) { clearSave(); return false; }
+    if (!okMode || (!okLives && !legacyScores) || !okPaddles || !okBall) { clearSave(); return false; }
     clearSave(); // the restore consumes the save; a pause will re-save it
 
-    state.scores = s.scores.slice();
+    state.lives = legacyScores ? new Array(walls.length).fill(START_LIVES) : rawLives.slice();
     state.winnerWall = -1;
     state.rally = Number.isInteger(s.rally) ? s.rally : 0;
     state.trail = [];
     state.serveWall = okServe ? s.serveWall : 1;
     state.serveDir = serveDirOf(wallById(state.serveWall) || walls[0]);
     state.serveTimer = Number.isFinite(s.serveTimer) ? s.serveTimer : 0;
+    // A mid-match solidification (task 103) is restored from the saved wall
+    // state: a solid wall has no paddle, the ball bounces off its full face.
+    for (const w of walls) w.solid = false;
+    if (Array.isArray(s.solid)) {
+      for (const w of walls) {
+        if (s.solid.indexOf(w.wall) >= 0) w.solid = true;
+      }
+    }
+    attachPaddlesToWalls();
+    for (const p of slots) {
+      const w = wallById(p.wall);
+      p.inactive = !!(w && w.solid);
+    }
 
     ball.x = clamp(s.ball.x, BALL_R, W - BALL_R);
     ball.y = clamp(s.ball.y, BALL_R, H - BALL_R);
@@ -955,6 +1075,7 @@ function hideOverlay() {
 // Drive every paddle of the current mode from its own scheme.
 function updateSlots(dt) {
   for (const p of slots) {
+    if (p.inactive) continue; // task 103: the wall is solid — the paddle is out of play
     p.prevOff = p.off;
     if (p.kind === "human") updateHumanPaddle(p, dt);
     else updateCpuPaddle(p, dt);
@@ -1188,8 +1309,9 @@ function updateBall(dt) {
     if (d > BALL_R * 2 && d > bestDist) { bestDist = d; escape = w; }
   }
   if (escape) {
-    const target = oppositeWall(escape);
-    pointScored(target ? target.wall : escape.wall);
+    // The ball got PAST this wall's paddle (a miss): that wall loses a life
+    // (task 103).
+    pointScored(escape.wall);
   }
 }
 
@@ -1250,6 +1372,7 @@ function draw() {
   // All paddles share the single classic color (the cosmetic skins are gone).
   ctx.fillStyle = "#bbbbff";
   for (const p of slots) {
+    if (p.inactive) continue; // task 103: a solid wall's paddle is not drawn
     ctx.save();
     ctx.translate(p.cx, p.cy);
     ctx.rotate(p.angle);
@@ -1323,8 +1446,15 @@ paddleSelect.addEventListener("change", () => {
   applyMode(computeModeKey(difficultySelect.value, count));
   paddleSelect.blur();
 });
+// The "Lives" selector (task 103): how many lives each side starts with —
+// it applies to the next match (never to a match in progress).
+livesSelect.addEventListener("change", () => {
+  setLives(livesSelect.value);
+  livesSelect.blur();
+});
 
 applyMode("medium");
+setLives(livesSelect.value); // the toolbar's current choice is the starting lives
 
 // Leaving the tab mirrors the live state into the save slot (task 98); a
 // paused game is already saved, and saveState ignores ready/game-over.
@@ -1355,6 +1485,7 @@ window.__apong = {
   registerMode: (name, def) => { MODES[name] = def; },
   setMode: applyMode,
   computeModeKey: (modeBase, count) => computeModeKey(modeBase, count),
+  setLives: (n) => setLives(n),
   start: startGame,
   reset: resetGame,
   save: saveState,

@@ -33,7 +33,7 @@
   <main id="mainpage">
     <div class="content">
       <h1>APong</h1>
-      <p>First to 7 points wins.</p>
+      <p>Last wall standing wins — each side starts with the selected number of lives.</p>
       <div class="game-wrap game-screen">
         <div class="toolbar">
           <label class="select-label" for="difficulty">Mode</label>
@@ -48,6 +48,13 @@
             <option value="2" selected>2</option>
             <option value="3">3</option>
             <option value="4">4</option>
+          </select>
+          <label class="select-label" for="lives">Lives</label>
+          <select id="lives" class="toolbar-select">
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="7" selected>7</option>
+            <option value="10">10</option>
           </select>
         </div>
 
