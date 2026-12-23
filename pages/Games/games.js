@@ -8,8 +8,8 @@
 (function () {
   var GAMES = [
     // name,     folder,   entry,        text,                                   cat
-    { name: "APong", folder: "APong", entry: "APong.html", text: "Another game of Pong - the classic paddle duel, solo vs CPU or local two-player.", cat: "Arcade" },
-    { name: "ASnake", folder: "ASnake", entry: "ASnake.html", text: "Another game of Snake - eat the peas, wrap through the walls, don't hit your own tail.", cat: "Arcade" }
+    { name: "APong", folder: "APong", entry: "APong.html", text: "Another game of Pong. Take on a CPU opponent at three difficulty levels, or play a local two-player match. Fight with the classic two paddles, or take the triangle and square fields with three or four.", cat: "Arcade" },
+    { name: "ASnake", folder: "ASnake", entry: "ASnake.html", text: "Another game of Snake. Eat the peas to grow, wrap through the walls, and don't hit your own tail. Set your own speed, pea rate and field size - the field is always square.", cat: "Arcade" }
   ];
 
   document.addEventListener("DOMContentLoaded", function () {
