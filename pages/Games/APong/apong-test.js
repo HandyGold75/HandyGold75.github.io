@@ -68,17 +68,30 @@ const window = {
   addEventListener(t, f) {
     if (t === "keydown") keydownHandlers.push(f);
     else if (t === "keyup") keyupHandlers.push(f);
+    else if (t === "visibilitychange") visChange.push(f);
+    else if (t === "pagehide") pageHide.push(f);
+    else if (t === "beforeunload") unload.push(f);
   },
   requestAnimationFrame: (cb) => { rafCb = cb; return 1; }
+};
+const visChange = [], pageHide = [], unload = [];
+document.hidden = false; // the game reads document.hidden on visibilitychange
+// localStorage stub (task 98 save tests): a plain in-memory store.
+const localStorage = {
+  _m: new Map(),
+  getItem(k) { return this._m.has(k) ? this._m.get(k) : null; },
+  setItem(k, v) { this._m.set(k, String(v)); },
+  removeItem(k) { this._m.delete(k); },
+  clear() { this._m.clear(); }
 };
 let virtualNow = 0;
 const performance = { now: () => virtualNow };
 // ---- load the real game file ----
 const gameDir = __dirname;
 const src = fs.readFileSync(path.join(gameDir, "game.js"), "utf8");
-const fn = new Function("window", "document", "performance", "requestAnimationFrame",
+const fn = new Function("window", "document", "performance", "localStorage", "requestAnimationFrame",
   src + "\n;return window.__apong;");
-const api = fn(window, document, performance, window.requestAnimationFrame);
+const api = fn(window, document, performance, localStorage, window.requestAnimationFrame);
 if (!api) { console.log("FAIL: dev hook missing"); process.exit(1); }
 
 // ---- drive the real rAF loop (deterministic 1-frame steps) ----
@@ -717,6 +730,133 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   const sAt100 = api.ball.spin;
   pump(70); // to ~frame 170: 0.98^170 * 0.12 drops below the 0.004 cutoff
   check("curve: the spin eventually fades to 0 (decay still works)", api.ball.spin === 0 && sAt100 > 0);
+}
+
+// --- 16: task 98 — automatic save state (mirrors ASnake task 64) ---
+// One localStorage slot, no user controls: written on every pause, cleared on
+// game over / new game, restored on page load. The same game instance saves
+// and restores, so the restore path is exercised exactly as on a reload.
+{
+  const SAVE = "hg75_apong_save";
+  localStorage.clear();
+
+  // ready/game-over must not be saved
+  api.setMode("medium");
+  api.reset();
+  api.save();
+  check("ready state is not saved", localStorage.getItem(SAVE) === null);
+
+  // a playing rally is saved on pause and the save carries the live state
+  api.start(); // READY -> SERVE
+  st().mode = "playing";
+  st().scores = [2, 1, 0, 0]; // per-wall scores (the default field has 4 walls)
+  st().rally = 9;
+  api.ball.x = 300; api.ball.y = 250; api.ball.vx = -4; api.ball.vy = 1.5;
+  api.ball.speed = 7.4; api.ball.spin = 0.05;
+  setY(sl()[0], 140); setY(sl()[1], 360);
+  api.save();
+  const saved1 = JSON.parse(localStorage.getItem(SAVE));
+  check("pause save exists while playing", !!saved1);
+  check("save carries scores", saved1.scores[0] === 2 && saved1.scores[1] === 1);
+  check("save carries ball + paddle positions", saved1.ball.x === 300 && saved1.ball.y === 250 && saved1.paddles[0] === 140 && saved1.paddles[1] === 360);
+
+  // the pause flow (the real key path): playing -> pause writes the save
+  keydown(" ", "Space"); // the game's keydown handler toggles the pause
+  check("space pauses a playing game", st().mode === "paused");
+  check("pause wrote the save slot", !!localStorage.getItem(SAVE));
+
+  // a new game clears the save
+  api.start();
+  check("a new game clears the save", localStorage.getItem(SAVE) === null);
+
+  // game over clears the save (a lost match is not resumed later)
+  st().mode = "playing";
+  st().scores = [6, 3, 0, 0];
+  api.save();
+  check("playing save exists before the winning point", !!localStorage.getItem(SAVE));
+  st().scores[0] = 7; // the match ends on the next score event
+  api.ball.x = 790; api.ball.y = 400; api.ball.vx = 6; api.ball.vy = 0; // past the right paddle
+  pump(2);
+  check("game over is reached", st().mode === "game_over");
+  check("game over clears the save", localStorage.getItem(SAVE) === null);
+
+  // restore: set up a known saved pause, then rehydrate (mirrors a page load)
+  api.start();
+  st().mode = "playing";
+  st().scores = [1, 4, 0, 0];
+  st().rally = 3;
+  api.ball.x = 500; api.ball.y = 300; api.ball.vx = 5; api.ball.vy = -2;
+  api.ball.speed = 6.8; api.ball.spin = 0;
+  setY(sl()[0], 200); setY(sl()[1], 330);
+  api.save();
+  check("restore returns true when a save exists", api.restore() === true);
+  check("restored mode is paused", st().mode === "paused");
+  check("restored scores match", st().scores[0] === 1 && st().scores[1] === 4);
+  check("restored ball matches", api.ball.x === 500 && api.ball.y === 300 && api.ball.vx === 5 && api.ball.vy === -2);
+  check("restored paddles match", sl()[0].off === 200 && sl()[1].off === 330);
+  check("a restore consumes the save", localStorage.getItem(SAVE) === null);
+  check("restore is a no-op with no save", api.restore() === false);
+
+  // pause mid-SERVE: the countdown survives a reload, and resume continues it
+  // (a serve with a remaining timer comes back to the countdown, not to play)
+  api.start(); // READY -> SERVE, serveTimer = 55, ball centered
+  st().serveTimer = 40;
+  keydown(" ", "Space"); // the real pause path (SERVE -> PAUSED, writes the save)
+  api.restore();
+  check("a mid-serve pause restores as paused", st().mode === "paused");
+  check("the serve countdown survived the save", st().serveTimer === 40);
+  keydown(" ", "Space"); // resume -> the countdown continues (not a launch yet)
+  check("resuming a mid-serve pause returns to the serve countdown", st().mode === "serve");
+  pump(45); // the saved countdown runs down (a few extra frames: dt is not exactly 1.0)
+  check("the countdown then launches the ball (serve -> playing)", st().mode === "playing");
+
+  // pause mid-RALLY: the ball keeps its exact velocity, resume continues the rally
+  api.start();
+  st().mode = "playing";
+  st().serveTimer = 0;
+  api.ball.x = 400; api.ball.y = 400; api.ball.vx = 3; api.ball.vy = 0;
+  setY(sl()[0], 400);
+  api.save(); // a rally saved straight from playing (the 15 s autosave does this too)
+  api.restore();
+  check("a mid-rally save restores as paused too", st().mode === "paused");
+  check("the rally ball kept its exact velocity", api.ball.vx === 3 && api.ball.vy === 0 && api.ball.x === 400);
+  keydown(" ", "Space"); // resume the restored rally via the real key path
+  check("resuming a restored rally goes back to play", st().mode === "playing");
+  pump(5);
+  check("the restored rally keeps moving", api.ball.x > 400);
+
+  // a save from a different paddle count falls back to a fresh game
+  api.start();
+  st().mode = "playing";
+  api.save();
+  const mismatch = JSON.parse(localStorage.getItem(SAVE));
+  mismatch.paddles = [100, 200, 300, 400]; // 4 paddles, but the field has 2
+  mismatch.scores = [1, 2, 3, 4];
+  localStorage.setItem(SAVE, JSON.stringify(mismatch));
+  check("a mismatched paddle count falls back to a fresh game", api.restore() === false);
+  check("the mismatched save is consumed (cleared)", localStorage.getItem(SAVE) === null);
+
+  // corrupt data also falls back to a fresh game
+  localStorage.setItem(SAVE, "{not json");
+  check("corrupt data falls back to a fresh game", api.restore() === false);
+  check("corrupt data is cleared", localStorage.getItem(SAVE) === null);
+
+  // leaving the tab mirrors the live state (visibilitychange/pagehide)
+  api.start();
+  st().mode = "playing";
+  api.ball.x = 350; api.ball.y = 400; api.ball.vx = 4; api.ball.vy = 0;
+  setY(sl()[0], 400);
+  api.clearSave();
+  document.hidden = true;
+  visChange.forEach((f) => f());
+  check("hiding the tab saves the live state", !!localStorage.getItem(SAVE));
+  document.hidden = false;
+  api.clearSave();
+  pageHide.forEach((f) => f());
+  check("pagehide saves the live state", !!localStorage.getItem(SAVE));
+  api.clearSave();
+  unload.forEach((f) => f());
+  check("beforeunload saves the live state", !!localStorage.getItem(SAVE));
 }
 
 console.log("== " + pass + " passed, " + fail + " failed ==");

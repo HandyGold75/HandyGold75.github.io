@@ -21,6 +21,7 @@ const PADDLE_MARGIN = 18;
 const BALL_R = 8;
 const WIN_SCORE = 7;
 const PADDLE_SPEED = 7.5; // human paddle travel, px per frame at 60fps
+const SAVE_KEY = "hg75_apong_save"; // automatic save slot (task 98; mirrors ASnake's hg75_asnake_save)
 
 const STATE = {
   READY: "ready",
@@ -615,6 +616,7 @@ function applyMode(name) {
   updateScores();
   if (controlsHintEl) controlsHintEl.textContent = controlsHintText();
   if (state.mode === STATE.GAME_OVER) {
+    clearSave(); // the lost match's save is gone (task 98)
     showOverlay(
       winTitle(state.winnerWall),
       `Final score ${scoreLine()}<br>${mode.label} selected.`,
@@ -751,6 +753,7 @@ function startGame() {
   updateScores();
   hideOverlay();
   prepareServe(wallById(1) || wallById(0));
+  clearSave(); // a new game replaces any saved one (task 98)
 }
 
 function resetGame() {
@@ -789,6 +792,7 @@ function togglePauseOrStart() {
     startGame();
   } else if (state.mode === STATE.PLAYING || state.mode === STATE.SERVE) {
     state.mode = STATE.PAUSED;
+    saveState(); // a paused game is restored after a tab close / reload (task 98)
     showOverlay("PAUSED", "Press space to resume.", "Resume");
   } else if (state.mode === STATE.PAUSED) {
     resumeGame();
@@ -832,6 +836,7 @@ function pointScored(winnerWall) {
     ball.vx = 0;
     ball.vy = 0;
     ball.spin = 0;
+    clearSave(); // a lost match is not saved (task 98)
     showOverlay(
       winTitle(winner),
       `Final score ${state.scores[0]} – ${state.scores[1]}`,
@@ -845,6 +850,93 @@ function pointScored(winnerWall) {
 
 function updateScores() {
   for (const e of scoreEls) e.value.textContent = state.scores[e.wall] || 0;
+}
+
+// ---------- Automatic save (task 98): one localStorage slot, no user
+// controls — mirrors ASnake (task 64). Written on every pause, every ~15 s
+// while a rally or serve is in flight, and when the tab is hidden or closed;
+// cleared when the game is lost or a new match starts; on page load a saved
+// game is restored straight into the paused state. The restore is defensive:
+// mode, scores and every paddle position are validated against the current
+// field, and a save from a different paddle count (or corrupt data) falls
+// back to a fresh game. ----------
+function saveState() {
+  if (state.mode !== STATE.PLAYING && state.mode !== STATE.SERVE && state.mode !== STATE.PAUSED) return;
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      mode: state.mode,
+      scores: state.scores,
+      serveWall: state.serveWall,
+      serveTimer: state.serveTimer,
+      rally: state.rally,
+      ball: { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy, speed: ball.speed, spin: ball.spin },
+      paddles: slots.map((p) => p.off),
+    }));
+  } catch (e) { /* private mode — ignore */ }
+}
+
+function clearSave() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ }
+}
+
+// Rehydrate a saved game; returns true when there was something to restore.
+// Consumes the save (a pause will re-save it).
+function restoreState() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const s = JSON.parse(raw);
+    const okMode = s && (s.mode === STATE.PLAYING || s.mode === STATE.SERVE || s.mode === STATE.PAUSED);
+    const okScores = Array.isArray(s.scores) && s.scores.length === walls.length &&
+      s.scores.every((v) => Number.isInteger(v) && v >= 0);
+    const okPaddles = Array.isArray(s.paddles) && s.paddles.length === slots.length &&
+      s.paddles.every((v) => typeof v === "number" && Number.isFinite(v));
+    const okBall = s.ball && typeof s.ball.x === "number" && typeof s.ball.y === "number";
+    const okServe = typeof s.serveWall === "number" && s.serveWall >= 0 && s.serveWall < walls.length;
+    if (!okMode || !okScores || !okPaddles || !okBall) { clearSave(); return false; }
+    clearSave(); // the restore consumes the save; a pause will re-save it
+
+    state.scores = s.scores.slice();
+    state.winnerWall = -1;
+    state.rally = Number.isInteger(s.rally) ? s.rally : 0;
+    state.trail = [];
+    state.serveWall = okServe ? s.serveWall : 1;
+    state.serveDir = serveDirOf(wallById(state.serveWall) || walls[0]);
+    state.serveTimer = Number.isFinite(s.serveTimer) ? s.serveTimer : 0;
+
+    ball.x = clamp(s.ball.x, BALL_R, W - BALL_R);
+    ball.y = clamp(s.ball.y, BALL_R, H - BALL_R);
+    ball.vx = typeof s.ball.vx === "number" ? s.ball.vx : 0;
+    ball.vy = typeof s.ball.vy === "number" ? s.ball.vy : 0;
+    ball.speed = Number.isFinite(s.ball.speed) ? s.ball.speed : ball.baseSpeed;
+    ball.spin = typeof s.ball.spin === "number" ? s.ball.spin : 0;
+    if (s.mode === STATE.SERVE) {
+      // A serve mid-countdown re-blanks the ball (it blinks in the center
+      // again) and runs the countdown down from the saved timer.
+      ball.x = W / 2; ball.y = H / 2;
+      ball.vx = 0; ball.vy = 0; ball.spin = 0;
+      if (state.serveTimer <= 0) state.serveTimer = 55; // a fresh short countdown
+    }
+
+    for (let i = 0; i < slots.length; i++) {
+      const p = slots[i];
+      const lo = PADDLE_H / 2;
+      const hi = (p.ref ? p.ref.len : H) - PADDLE_H / 2;
+      p.off = clamp(s.paddles[i], lo, hi);
+      p.prevOff = p.off;
+      p.voff = 0;
+      layoutPaddleCenter(p);
+    }
+
+    updateScores();
+    // Like ASnake, a saved game always comes back paused (resumeGame() picks
+    // up where it left off: a serve countdown resumes its countdown, a rally
+    // resumes the rally).
+    state.mode = STATE.PAUSED;
+    showOverlay("PAUSED", "Press space to resume.", "Resume");
+    lastTime = performance.now(); // no catch-up burst after the restore
+    return true;
+  } catch (e) { clearSave(); return false; }
 }
 
 // ---------- Overlay ----------
@@ -1185,11 +1277,20 @@ function draw() {
 
 // ---------- Main loop ----------
 let lastTime = performance.now();
+let lastAutosave = 0; // wall-clock ms of the last automatic save (task 98)
 
 function frame(now) {
   // Normalize delta time to 60fps frame units.
   const dt = Math.min(2.5, (now - lastTime) / (1000 / 60));
   lastTime = now;
+
+  // Automatic save: every ~15 s while a rally or serve is in flight (task 98).
+  // A pause saves immediately (togglePauseOrStart); the pagehide / beforeunload
+  // handlers below mirror the state when the tab is hidden or closed.
+  if ((state.mode === STATE.PLAYING || state.mode === STATE.SERVE) && now - lastAutosave >= 15000) {
+    lastAutosave = now;
+    saveState();
+  }
 
   if (state.mode === STATE.SERVE) {
     updateSlots(dt);
@@ -1225,7 +1326,13 @@ paddleSelect.addEventListener("change", () => {
 
 applyMode("medium");
 
-resetGame();
+// Leaving the tab mirrors the live state into the save slot (task 98); a
+// paused game is already saved, and saveState ignores ready/game-over.
+window.addEventListener("visibilitychange", () => { if (document.hidden) saveState(); });
+window.addEventListener("pagehide", () => saveState());
+window.addEventListener("beforeunload", () => saveState());
+
+if (!restoreState()) resetGame(); // resume a saved pause, else a fresh game (task 98)
 requestAnimationFrame(frame);
 
 // ---------- Dev / test hook ----------
@@ -1250,4 +1357,7 @@ window.__apong = {
   computeModeKey: (modeBase, count) => computeModeKey(modeBase, count),
   start: startGame,
   reset: resetGame,
+  save: saveState,
+  clearSave: clearSave,
+  restore: restoreState,
 };

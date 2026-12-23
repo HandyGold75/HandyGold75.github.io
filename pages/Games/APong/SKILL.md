@@ -85,6 +85,42 @@ The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`; co
 | Game over | Overlay with final score; Space or “Play again” starts a new match | `pointScored`, `startGame` |
 | Pause/resume | Space toggles pause mid-rally or mid-serve; resume restores the correct state | `togglePauseOrStart`, `resumeGame` |
 | Full restart | R returns to the ready screen at any time | `resetGame` |
+| Save state (automatic, task 98) | One `localStorage` slot, no user controls — written on every pause, every ~15 s while a rally/serve is in flight, and when the tab is hidden/closed; cleared on game over and on a new match; on page load a saved game is restored straight into the paused state (mirrors ASnake task 64) | `saveState`, `clearSave`, `restoreState`, §1.5 |
+
+## 1.5 Save state (automatic, task 98)
+
+One `localStorage` slot (`hg75_apong_save`; the site `hg75_` prefix, like
+ASnake's `hg75_asnake_save`), no user controls — the user never sees or
+manages it. It mirrors the ASnake implementation (its task 64) exactly:
+
+- **Saved:** on every pause (`togglePauseOrStart`), every ~15 s while
+  `PLAYING` or `SERVE` (checked in `frame()` with a `lastAutosave` wall-clock
+timestamp), and when the tab is hidden or closed (`visibilitychange` /
+  `pagehide` / `beforeunload` handlers).
+- **Cleared:** on game over (`pointScored`), on a new match (`startGame`),
+  and by a mid-rally `applyMode` game-over refresh — a lost match is never
+  resumed later.
+- **The save payload:** `{ mode, scores, serveWall, serveTimer, rally, ball:
+  {x, y, vx, vy, speed, spin}, paddles: [off…] }`. Wall geometry is **not**
+  saved — it is mode-derived, so the restore re-derives it from the current
+  mode/field. The ball is clamped into the canvas and every paddle `off` into
+  its wall's playable span on restore.
+- **The restore:** on page load, before the first frame
+  (`if (!restoreState()) resetGame()`). A saved game **always** comes back
+  **paused** (the PAUSED overlay), exactly like ASnake: a saved serve
+  countdown resumes its countdown (`serveTimer > 0` → `SERVE`), a saved rally
+  resumes the rally with the ball's exact position and velocity. A restore
+  *consumes* the save (clears the slot; the next pause re-saves it).
+- **Defensive restore:** mode must be `playing`/`serve`/`paused`, scores must
+  be `walls.length` non-negative integers, paddles must be one finite number
+  per slot, and the ball finite. A save from a different paddle count, or
+  corrupt JSON, is dropped (the slot is cleared) and a fresh game starts —
+  the save can never crash or break the page.
+- **Dev hook:** `window.__apong.save` / `.clearSave` / `.restore` expose the
+  three functions for the harness; `apong-test.js` §16 drives the full
+  lifecycle (no-save states, pause → save → restore → paused, new game / game
+  over → cleared, mid-serve countdown survival, resume, mismatched/corrupt
+  fallback, and the tab-leave handlers).
 
 ## 2. Controls
 
@@ -156,6 +192,6 @@ The theme selector and its four non-gold themes were removed (task 94): the game
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/APong/APong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84) and the **curve/spin effect** (stronger, longer-lasting decay, task 87). Keep it passing when changing game logic.
+- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: mode building, scheme key routing, wall scoring, game over, the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84), the **curve/spin effect** (stronger, longer-lasting decay, task 87), and the **automatic save state** (pause → save → restore-as-paused, clear on new game / game over, mid-serve countdown survival, mismatched/corrupt fallback, tab-leave saves — task 98). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 
