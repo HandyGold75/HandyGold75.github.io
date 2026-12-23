@@ -22,7 +22,7 @@ Everything in this repo deploys directly via GitHub Pages: edit a file, commit, 
 │   ├── assets/         # Images, in subfolders named after the page that uses them
 │   │   ├── Contact/    # PNG icons: GitHub, Discord, Steam, YouTube, Twitch, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
-│   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
+│   │   └── General/    # Nav.svg sidebar chevron (one icon, flipped in CSS)
 │   └── fonts/
 │       ├── OpenDyslexic/  # R/B/I/BI .otf — body font
 │       └── Hack/          # regular/bold/italic/bolditalic .woff2 — monospace accent

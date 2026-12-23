@@ -31,7 +31,7 @@ If this file and the code disagree, the code wins — then fix this file.
 │   ├── assets/         # Images, in subfolders named after the page that uses them
 │   │   ├── Contact/    # PNG icons: GitHub, Steam, Snapchat, Spotify, KSuite (mail), Signal
 │   │   ├── Links/      # PNG icons per link (see LINKS array in pages/Links/links.js)
-│   │   └── General/    # Show-H.svg / Hide-H.svg sidebar arrows, Transparent.svg
+│   │   └── General/    # Nav.svg sidebar chevron (one icon, flipped in CSS)
 │   └── fonts/
 │       ├── OpenDyslexic/  # R/B/I/BI .otf — body font
 │       └── Hack/          # regular/bold/italic/bolditalic .woff2 — monospace accent
@@ -61,7 +61,7 @@ The site itself (excluding the games) is ~1,200 lines; the APong game adds ~1,25
       }
     } catch (e) {}
   </script>
-  <button id="showhide" class="dark" aria-label="Hide menu"><img src="../../docs/assets/General/Hide-H.svg" alt=""></button>
+  <button id="showhide" class="dark" aria-label="Hide menu"><img src="../../docs/assets/General/Nav.svg" alt=""></button>
   <nav id="sidebar">
     <a class="nav dark" data-page="index.html" href="../../index.html">Home</a>
     <a class="nav dark" data-page="links.html" href="../Links/links.html">Links</a>
@@ -168,7 +168,7 @@ Fully client-side plan (owner-approved scope — Spotify only, no Sonos API, no 
      - `http://localhost:8931/pages/Spotify/spotify.html`
      (The code always redirects back to the page's *current* URL, so whichever is registered is the one used.)
    - ⚠️ **Current state (2026-12-23, owner-confirmed):** only the `https://www.handygold75.com/...` URI is registered — the `127.0.0.1`/`localhost` ones are **not**, and the AI sandbox can't be used for the login anyway (next note), so don't bother adding them.
-   - ⚠️ **Sandbox limitation (for AI agents):** the AI sandbox/browser environment **cannot complete the Spotify login** — `accounts.spotify.com` (the consent screen) is unreachable/blocked from it, so any test that needs the real consent screen must be done **live by the owner in a normal browser**. `api.spotify.com` *is* reachable from the sandbox, so once an access token is present the display/controls part can be verified there. To seed a session: complete the login in the owner's own browser, then in that browser's dev console run `copy(localStorage.getItem("hg75_spotify_token"))` and hand the value to the AI, which in the sandbox browser's dev console on the same page URL (`http://localhost:8931/...` or the production URL) runs `localStorage.setItem("hg75_spotify_token", <value>)` and reloads. The seeded session is valid only until the access token expires (~1 h): the automatic refresh also calls `accounts.spotify.com` (blocked in the sandbox), so a fresh token is needed per testing session. In the owner's own browser no seeding is needed at all — that is where the real login is tested.
+   - ⚠️ **Sandbox limitation (for AI agents):** the AI sandbox/browser environment **cannot complete the Spotify login** — `accounts.spotify.com` (the consent screen) is unreachable/blocked from it, so any test that needs the real consent screen must be done **live by the owner in a normal browser**. `api.spotify.com` *is* reachable from the sandbox, so once an access token is present the display/controls part can be verified there. To seed a session: complete the login in the owner's own browser, then open **`pages/Spotify/token.html`** (same page works on production and in the sandbox) — it shows the `hg75_spotify_token` value in a plain input, so **copy** it there, open the page on the other browser and **paste** it — edits are saved to localStorage automatically (dev console not needed). The seeded session is valid only until the access token expires (~1 h): the automatic refresh also calls `accounts.spotify.com` (blocked in the sandbox), so a fresh token is needed per testing session. In the owner's own browser no seeding is needed at all — that is where the real login is tested.
    - Scopes requested: `user-read-playback-state` (display) + `user-modify-playback-state` (controls) — auth itself only needs the read scope, but requesting both now avoids a second authorization for the widget tasks.
 2. **Store** the tokens in `localStorage` (`hg75_spotify_token` = JSON `{access, refresh, expires}`); on page load, if present, go straight to displaying the profile — the login survives page reloads (task 85). The display name/avatar/product are cached in `hg75_spotify_profile` so the username paints immediately, then `GET /v1/me` confirms.
 3. **Poll** `GET https://api.spotify.com/v1/me/player` every ~5 s with `Authorization: Bearer <token>`. Read:
@@ -179,7 +179,7 @@ Fully client-side plan (owner-approved scope — Spotify only, no Sonos API, no 
 4. **Controls:** `PUT https://api.spotify.com/v1/me/player/play | pause | next | previous` (optional later: volume via `PUT /v1/me/player/volume`, seek via `PUT /v1/me/player/position`).
 5. **401 handling (critical):** access tokens expire after ~1 h — but PKCE gives a **refresh token**, so on 401 refresh it (`grant_type=refresh_token`) and retry once. Only if the refresh also fails (revoked, or the app's refresh-token lifetime ran out) clear the stored tokens and show a "Connect again" button that re-runs the authorize flow.
 6. **No device connected:** Spotify returns `404` for `/me/player` when nothing is playing → show an idle state ("Nothing playing / Connect a device"), not an error.
-7. Keep the **entire widget in one self-contained JS file** (`pages/Spotify/spotify.js` + a `#spotify-widget` container in `pages/Spotify/spotify.html`) so it can be swapped/removed without touching anything else. Auth-widget styles live in `docs/style.css` under the "spotify page" section. Dev/test seam: `window.__spotify` (drivable by a node harness like the games' `__asnake`/`__apong`).
+7. Keep the **entire widget in one self-contained JS file** (`pages/Spotify/spotify.js` + a `#spotify-widget` container in `pages/Spotify/spotify.html`) so it can be swapped/removed without touching anything else. Auth-widget styles live in `docs/style.css` under the "spotify page" section. Widget icons: a full set of the old site's icon SVGs (play/pause/next/back, seek, volume, shuffle/repeat, power, info, enabled/disabled, yes/no, trash, power/0..9, etc.) is staged locally in `docs/icons_old/` (git-ignored) — copy only the icons the widget actually uses into `docs/assets/Spotify/` when implementing the controls (referenced as `../../docs/assets/Spotify/<icon>.svg` from the page), and drop the rest. Dev/test seam: `window.__spotify` (drivable by a node harness like the games' `__asnake`/`__apong`).
 8. Spotify Web API is HTTPS + CORS-enabled → fetch directly from the page origin; GitHub Pages (https) is fine. PKCE (WebCrypto SHA-256 + random bytes) needs a **secure context** — both `https://www.handygold75.com` and `http://localhost` qualify.
 
 ### 4.5 Git & deploy

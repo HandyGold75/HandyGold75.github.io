@@ -22,11 +22,11 @@
     // ---- Management ----
     { cat: "Management", img: "GitHub.png",      text: "GitHub",      url: "https://github.com/" },
     { cat: "Management", img: "Bitwarden.png",   text: "Bitwarden",   url: "https://vault.bitwarden.eu/" },
-    { cat: "Management", img: "UniFi.png",       text: "UniFiPortal", url: "https://unifi.ui.com/" },
+    { cat: "Management", img: "UniFi.png",       text: "UniFi",      url: "https://unifi.ui.com/" },
     // ---- Tools ----
-    { cat: "Tools", img: "SpeedTest.png",       text: "SpeedTestOokla", url: "https://www.speedtest.net/" },
-    { cat: "Tools", img: "DownDetector.png",    text: "DownDetector",   url: "https://downdetector.com/" },
-    { cat: "Tools", img: "CloudConvert.png",    text: "CloudConvert",   url: "https://cloudconvert.com/" },
+    { cat: "Tools", img: "SpeedTest.png",       text: "Speedtest Ookla", url: "https://www.speedtest.net/" },
+    { cat: "Tools", img: "DownDetector.png",    text: "Down Detector",   url: "https://downdetector.com/" },
+    { cat: "Tools", img: "CloudConvert.png",    text: "Cloud Convert",   url: "https://cloudconvert.com/" },
     // ---- Stores ----
     { cat: "Stores", img: "Bol.png",             text: "Bol",       url: "https://www.bol.com/" },
     { cat: "Stores", img: "Megekko.png",         text: "Megekko",   url: "https://www.megekko.nl/" },
