@@ -977,5 +977,77 @@ check("Easy: ArrowUp did not move the CPU paddle", sl()[1].off === cpuY0);
   check("3-pad: the serve goes toward the OPPOSITE wall of the miss (the base, by the anti-parallel tie-break)", sdot > 0.99);
 }
 
+// --- 18: task 104 — the "Wall" difficulty (the CPU side is just a solid wall)
+// The player plays solo against themselves: the CPU paddle(s) are replaced by
+// solid walls (the ball bounces off the full face). The wall is a boundary, not
+// a player: no scoreboard block, no lives, never restored on a new match.
+{
+  const wById = (id) => api.walls().find((w) => w.wall === id);
+
+  // -- 2-paddle Wall mode: human on wall 0, a SOLID wall on wall 1 --
+  api.setMode("wall");
+  api.start();
+  check("wall mode: wall 1 is solid from the start (no paddle)", wById(1).solid === true && wById(1).paddles.length === 0);
+  check("wall mode: the wall's slot is a boundary (no input, no updates)", sl().length === 2 && sl()[1].kind === "wall" && sl()[1].inactive === true);
+  check("wall mode: the wall's scheme is the 'wall' kind", api.schemes.wall.kind === "wall" && sl()[1].schemes.length === 1);
+  check("wall mode: the player wall keeps its scoreboard block (labelled 'You')", label("score-label-0") === "You");
+  check("wall mode: the wall starts with 0 lives (a boundary, not a player)", st().lives[0] === 7 && st().lives[1] === 0);
+
+  // -- A new match does NOT un-solidify the design wall --
+  api.start();
+  check("wall mode: a new game keeps the design wall solid (never restored)", wById(1).solid === true && wById(1).paddles.length === 0);
+  check("wall mode: the design wall's lives stay 0 after a new game", st().lives[1] === 0 && st().lives[0] === 7);
+
+  // -- The ball bounces off the solid wall's full face --
+  st().mode = "playing";
+  const mid1 = [(wById(1).ax + wById(1).bx) / 2, (wById(1).ay + wById(1).by) / 2];
+  api.ball.x = mid1[0] - wById(1).nx * 10;
+  api.ball.y = mid1[1] - wById(1).ny * 10;
+  api.ball.vx = wById(1).nx * 6; api.ball.vy = wById(1).ny * 6; api.ball.spin = 0; // into the solid wall
+  pump(3);
+  check("wall mode: the ball bounces off the solid wall (velocity reverses)", st().mode === "playing" && (api.ball.vx * wById(1).nx + api.ball.vy * wById(1).ny) < 0);
+
+  // -- The player can LOSE in Wall mode: the wall wins (winnerWall -1) --
+  st().lives[0] = 1; // one miss from going out
+  const mid0 = [(wById(0).ax + wById(0).bx) / 2, (wById(0).ay + wById(0).by) / 2];
+  api.ball.x = mid0[0] + wById(0).nx * 40; // well past the player's paddle (outside)
+  api.ball.y = mid0[1] + wById(0).ny * 40;
+  api.ball.vx = wById(0).nx * 5; api.ball.vy = wById(0).ny * 5; api.ball.spin = 0;
+  pump(3);
+  check("wall mode: the player's last life is gone -> game over", st().mode === "game_over");
+  check("wall mode: no wall wins — the WALL wins (winnerWall -1)", st().winnerWall === -1 && label("overlay-title") === "WALL WINS!");
+  check("wall mode: the final line shows only the player's lives (Final lives 0)", document.getElementById("overlay-text").innerHTML.includes("Final lives 0"));
+
+  // -- 3/4-paddle: every non-player wall is solid --
+  api.setMode("cpu-3-wall");
+  api.start();
+  check("3-pad wall: both non-player walls are solid, the human wall is not", wById(1).solid === true && wById(2).solid === true && wById(0).solid === false);
+  check("3-pad wall: only the human wall has a paddle", wById(0).paddles.length === 1 && wById(1).paddles.length === 0 && wById(2).paddles.length === 0);
+  check("3-pad wall: the design walls start with 0 lives", st().lives[1] === 0 && st().lives[2] === 0 && st().lives[0] === 7);
+  // The design walls contribute no scoreboard block: the final line lists only
+  // the player's wall (one number, no en-dash separators).
+  st().lives[0] = 1; // the player is one miss from going out
+  st().mode = "playing";
+  const m0w = [(wById(0).ax + wById(0).bx) / 2, (wById(0).ay + wById(0).by) / 2];
+  api.ball.x = m0w[0] + wById(0).nx * 40;
+  api.ball.y = m0w[1] + wById(0).ny * 40;
+  api.ball.vx = wById(0).nx * 5; api.ball.vy = wById(0).ny * 5; api.ball.spin = 0; // miss through the player's wall
+  pump(3);
+  check("3-pad wall: the final line lists only the player's lives (design walls add no block)", st().mode === "game_over" && document.getElementById("overlay-text").innerHTML === "Final lives 0");
+
+  api.setMode("cpu-4-wall");
+  api.start();
+  check("4-pad wall: the three non-player walls are solid, the human wall is not", wById(1).solid === true && wById(2).solid === true && wById(3).solid === true && wById(0).solid === false);
+  check("4-pad wall: the design walls all start with 0 lives", st().lives[1] === 0 && st().lives[2] === 0 && st().lives[3] === 0 && st().lives[0] === 7);
+
+  // -- Leaving Wall mode sheds the design wall (a mode switch rebuilds the field) --
+  api.setMode("cpu-3-medium"); // triangle with real CPU paddles on walls 1, 2
+  check("leaving wall mode: the field is rebuilt with real CPU paddles (no design walls)", wById(1).solid === false && wById(2).solid === false && wById(1).paddles.length === 1 && wById(2).paddles.length === 1);
+
+  // -- And back again: the design wall is re-created on the wall mode --
+  api.setMode("wall");
+  check("back to wall mode: the design wall is solid again", wById(1).solid === true && wById(1).paddles.length === 0);
+}
+
 console.log("== " + pass + " passed, " + fail + " failed ==");
 process.exit(fail === 0 ? 0 : 1);

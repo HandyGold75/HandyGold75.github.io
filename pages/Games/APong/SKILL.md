@@ -16,7 +16,9 @@ number of walls are both dynamic** — 2 (rectangle, the classic layout), 3
 - **`SCHEMES`** — the available control schemes. Human schemes map keys to a
   direction (`wasd`, `arrows`, `mouse`, `ujk`, `ij` — a slot may combine
   several); CPU schemes attach a brain (`easy`/`medium`/`hard` → the
-  `DIFFICULTIES` presets `medium`/`hard`/`expert`). Adding a scheme = one
+  `DIFFICULTIES` presets `medium`/`hard`/`expert`). The `wall` scheme
+  (task 104) is a marker: the slot's wall becomes a **solid** boundary (no
+  paddle at all — the ball bounces off its full face). Adding a scheme = one
   table entry.
 - **`MODES`** — a mode is a list of **slots**: `{ schemes: [ids], wall: n }`
   plus a `field` shape id. The wall fixes the paddle's wall (and its
@@ -71,7 +73,15 @@ block (showing 0 lives, label "Wall") for the rest of the match; `startGame`/
 is solid — two in the rectangle (the side walls; top/bottom are stationary and
 take no lives), three in the triangle, four in the square — with labels from
 `sideLabel()` ("YOU"/"CPU n" in CPU modes, "PLAYER n" in VS, "Wall" for a
-solidified wall). `window.__apong` exposes the live state/slots/walls +
+solidified wall). The **"Wall" difficulty** (task 104) makes the CPU side(s) a
+solid boundary **by design** (`SCHEMES.wall`; `isDesignWall()`): the slot is
+`kind: "wall"` + `inactive`, the wall is solid from the start and **never**
+restored by `startGame`/`resetGame` (their restore loop skips design walls),
+the wall shows 0 lives from the start (a boundary, not a player) and gets
+**no** scoreboard block. Solo play — the player plays against themselves;
+`pointScored` ends the match when `liveWalls()` drops to ≤ 1, and in the
+wall mode the player can be the last to fall: then `winnerWall` is -1 and the
+overlay reads "WALL WINS!". `window.__apong` exposes the live state/slots/walls +
 `registerMode`/`setMode` + `setWalls` + `setLives` for the test harness (and
 for future multiplayer/dev work).
 
@@ -92,6 +102,7 @@ The game lives inside the site repo `~/HandyGold75.github.io` (branch `main`; co
 | Paddle returns | Contact point on the paddle maps to a return angle of up to ±50°; ball speed gains `speedUp` (0.22) per hit, capped at `maxSpeed` (12.5) | `paddleHit` |
 | Paddle momentum | A moving paddle adds up to `MOMENTUM.maxPunch` (2.6) to the ball's `vy` (`paddleDeltaAtHit` × `transfer` 0.22); total speed is re-clamped to `maxSpeed` so extreme/flicking velocities can't be abused. A small `ball.spin` (punch × `MOMENTUM.spinFactor` 0.06, decaying × `MOMENTUM.decay` 0.98 per frame — a bit stronger and ~2× longer-lasting than the original 0.05/0.96, task 87) makes the ball curve in flight, cleared on every hit and serve | `paddleHit`, `updateBall` |
 | Wall bounces | Driven by the `walls` registry: an attached-paddle (active) wall is handled by its paddle; a wall with nothing attached reflects off its full face (top/bottom today) so the ball never escapes | `updateBall`, `paddleCollision`, `stationaryBounce` |
+| Wall difficulty (task 104) | The "Wall" mode: the CPU side is a SOLID wall (no paddle, no block, 0 lives, the ball bounces off its full face) — solo play against yourself. In 3/4-pad form every non-player wall is solid. If the player's wall is the last to fall, the wall wins ("WALL WINS!") | `SCHEMES.wall`, `MODES.wall`, `cpu-3-wall`/`cpu-4-wall`, `isDesignWall`, `winTitle` |
 | Game over | Overlay with "Final lives <line>" (one number per paddle/solid wall); Space or “Play again” starts a new match (restores any solidified wall) | `pointScored`, `startGame` |
 | Pause/resume | Space toggles pause mid-rally or mid-serve; resume restores the correct state | `togglePauseOrStart`, `resumeGame` |
 | Full restart | R returns to the ready screen at any time | `resetGame` |
@@ -167,14 +178,16 @@ Base (2-pad) modes:
 | hard | Medium | 0: wasd+arrows+mouse (human) · 1: `medium` (CPU preset `hard`) | 6.5 |
 | expert | Hard | 0: wasd+arrows+mouse (human) · 1: `hard` (CPU preset `expert`) | 7.5 |
 | human | VS | 0: wasd+mouse (human) · 1: arrows (human) | 6.5 |
+| wall | Wall (task 104) | 0: wasd+arrows+mouse (human) · 1: `wall` (solid, no paddle) | 6.5 |
 
-3/4-pad modes (the paddle-count axis): `tri3`/`sq4` are the canonical 3/4-pad definitions (triangle/square field); `cpu-3-*`/`cpu-4-*` derive from them per difficulty (generated once at load from `computeModeKey`); `tri3v`/`sq4v` are the all-human VS variants — wall 0: wasd+mouse, wall 1: arrows, wall 2: `ujk` (U up / O down), wall 3: `ij` (I up / J down — the extra human schemes added so no two paddles share a key), serve speed 6.5.
+3/4-pad modes (the paddle-count axis): `tri3`/`sq4` are the canonical 3/4-pad definitions (triangle/square field); `cpu-3-*`/`cpu-4-*` derive from them per difficulty (generated once at load from `computeModeKey`) — `cpu-3-wall`/`cpu-4-wall` (task 104) are the wall versions: 1 human on wall 0, every other wall a `wall` scheme (solid, no paddle); `tri3v`/`sq4v` are the all-human VS variants — wall 0: wasd+mouse, wall 1: arrows, wall 2: `ujk` (U up / O down), wall 3: `ij` (I up / J down — the extra human schemes added so no two paddles share a key), serve speed 6.5.
 
 **`human`/`tri3v`/`sq4v` = local coop ("VS"): all slots are human.** `isCoopMode()` (all slots human) drives the labels and the coop-specific titles; the human paddles are plain key input (arrows on wall 1, `ujk`/`ij` on walls 2/3) with the same 7.5 px/frame feel. Consequences:
 
 - **Input** — each key routes to the paddle that owns its scheme (`keyMap`); `keyup` clears per key, and `buildSlots()` resets input on a mode switch, so a key held across a mode switch can't stick.
 - **Paddle momentum** — `paddleDeltaAtHit(p)` uses the human paddle's actual last-frame movement (`p.y - p.prevY`) in every mode, so a flicking paddle can punch/spin the ball too; a CPU paddle's own `vy` stands in.
 - **CPU logic off** — with no CPU slot there's no reaction delay, aim error, or rally ramp; the `human` preset's only live field is `ballSpeed` (6.5, same as "Medium"), used as the mode's serve speed.
+- **Wall difficulty (task 104)** — the `wall` scheme makes a slot's wall a solid boundary (no paddle — the ball bounces off the full face). The 2-pad "Wall" mode is solo play against yourself; the generated `cpu-3-wall`/`cpu-4-wall` modes make every non-player wall solid. A design wall (`isDesignWall`) gets 0 lives from `startGame`/`resetGame`, no scoreboard block (`buildScoreboard` skips it), and is never un-solidified on a new match — only mid-match solidifications (task 103) are restored. The player CAN lose: `pointScored` ends the match when `liveWalls()` ≤ 1, and `winTitle(-1)` reads "WALL WINS!". A mode switch away from a wall mode rebuilds the field (`applyModeShape`), which sheds the design walls cleanly.
 - **Scoreboard/overlay** — labels swap to "Player 1" / "Player 2" and game-over titles become "PLAYER 1 WINS!" / "PLAYER 2 WINS!" (both `pointScored` and the `applyMode` game-over refresh).
 
 ## 5. Color scheme (fixed, former "gold" theme)
@@ -206,6 +219,6 @@ The theme selector and its four non-gold themes were removed (task 94): the game
 
 - Serve and play: serve the site root (`cd ~/HandyGold75.github.io && python3 -m http.server 8931`) and open `pages/Games/APong/APong.html`.
 - Syntax check without a browser: `node --check game.js`.
-- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: mode building, scheme key routing, **life-system misses** (the escaped wall loses a life), game over (last wall standing), the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), the **3/4-pad wall geometry** (triangle/square shapes, slanted-wall reflection, oriented hits, N-wall misses), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84), the **curve/spin effect** (stronger, longer-lasting decay, task 87), the **automatic save state** (pause → save → restore-as-paused, clear on new game / game over, mid-serve countdown survival, mismatched/corrupt fallback, tab-leave saves — task 98), and the **life system** (per-wall lives, solidified walls in 3-pad mode, game over when one wall is left, `setLives` clamping/mid-match immunity, legacy-score saves — task 103). Keep it passing when changing game logic.
+- **Deterministic harness: `node apong-test.js`** (in this folder). Stubs the DOM, loads the real `game.js`, and drives it via the `window.__apong` dev hook: mode building, scheme key routing, **life-system misses** (the escaped wall loses a life), game over (last wall standing), the **wall registry** (dynamic wall count, attached → active, unattached → stationary bounce), and — crucially — **3-paddle and 4-paddle modes** registered on the fly (the dynamic-count proof), the **3/4-pad wall geometry** (triangle/square shapes, slanted-wall reflection, oriented hits, N-wall misses), plus the **hard-CPU strategies** (re-roll on hit, edge/flick aims, steep edge return, task 84), the **curve/spin effect** (stronger, longer-lasting decay, task 87), the **automatic save state** (pause → save → restore-as-paused, clear on new game / game over, mid-serve countdown survival, mismatched/corrupt fallback, tab-leave saves — task 98), and the **life system** (per-wall lives, solidified walls in 3-pad mode, game over when one wall is left, `setLives` clamping/mid-match immunity, legacy-score saves — task 103), and the **wall difficulty** (the "Wall" mode: design walls solid from the start with no paddle/block/lives, never restored on a new match, the player can lose with the wall winning — task 104). Keep it passing when changing game logic.
 - **No time-sensitive verification:** do not verify by "do X, wait N s, check again" — processing power makes real time between actions unreliable (a 5 s sleep can take several minutes of wall time). Never assume N seconds passed just because you waited. For behavior checks, verify the fact (it did / did not pause) rather than the exact elapsed time; if a precise timing check is required, ask the user first.
 

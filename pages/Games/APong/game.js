@@ -76,6 +76,12 @@ const SCHEMES = {
   easy: { kind: "cpu", preset: "medium" },
   medium: { kind: "cpu", preset: "hard" },
   hard: { kind: "cpu", preset: "expert" },
+  // "wall" (task 104): no paddle at all — the wall becomes a solid boundary
+  // (the ball bounces off its full face). Used by the "Wall" difficulty so the
+  // player can play solo against themselves (2-pad: the far wall is solid;
+  // 3/4-pad: every non-player wall is solid). The wall gets no scoreboard
+  // lives (a solid wall shows 0) and never takes part in play.
+  wall: { kind: "wall" },
 };
 
 // ---------- CPU presets ----------
@@ -130,6 +136,14 @@ const MODES = {
   human: { label: "VS", field: "rectangle", ballSpeed: 6.5, slots: [
     { schemes: ["wasd", "mouse"], wall: 0 },
     { schemes: ["arrows"], wall: 1 },
+  ]},
+  // "Wall" difficulty (task 104): the CPU side is just a SOLID wall — no
+  // paddle, no lives, the ball bounces off its full face. Solo play: the
+  // player plays against themselves (in 3/4-pad form, via the generated keys,
+  // every non-player wall is solid).
+  wall: { label: "Wall", field: "rectangle", ballSpeed: 6.5, slots: [
+    { schemes: ["wasd", "arrows", "mouse"], wall: 0 },
+    { schemes: ["wall"], wall: 1 },
   ]},
   // 3/4-paddle padel modes (task 52): the field takes one wall per paddle.
   // Every mode carries the field shape it needs (applyModeShape re-builds the
@@ -224,7 +238,12 @@ function buildSlots() {
     p.off = w ? w.len / 2 : 0;
     p.schemes = spec.schemes.map((id) => SCHEMES[id]).filter(Boolean);
     const cpuScheme = p.schemes.find((s) => s.kind === "cpu");
-    p.kind = cpuScheme ? "cpu" : "human";
+    // The "wall" scheme (task 104): no paddle — the wall is solid (the ball
+    // bounces off its full face). The slot is a boundary, not a player: it is
+    // out of play and its wall stays solid for the whole match.
+    const wallSlot = p.schemes.some((s) => s.kind === "wall");
+    p.kind = cpuScheme ? "cpu" : wallSlot ? "wall" : "human";
+    if (wallSlot) { p.inactive = true; if (w) w.solid = true; }
     p.preset = cpuScheme ? cpuScheme.preset : null;
     p.input = { up: false, down: false }; // keys from the old mode can't stick
     if (p.kind === "cpu") {
@@ -349,7 +368,7 @@ function makeWall(def) {
     const g = RECT_EDGES[def.edge] || RECT_EDGES.top;
     ax = g.ax; ay = g.ay; bx = g.bx; by = g.by;
   }
-  return { wall: def.wall, edge: def.edge, ax, ay, bx, by, nx: 0, ny: -1, paddles: [] };
+  return { wall: def.wall, edge: def.edge, ax, ay, bx, by, nx: 0, ny: -1, paddles: [], solid: false };
 }
 
 let walls = [
@@ -427,13 +446,15 @@ function computeModeKey(modeBase, count) {
 // The 3/4-paddle CPU modes (task 82): one human paddle on wall 0 with the
 // selected difficulty, the rest CPU on the other walls — generated once from
 // the paddle-count base so the selectors only ever reference existing keys.
-for (const base of ["medium", "hard", "expert"]) {
+for (const base of ["medium", "hard", "expert", "wall"]) {
   for (const count of [3, 4]) {
     const key = "cpu-" + count + "-" + base;
     if (MODES[key]) continue;
     const def = Object.assign({}, MODES[PADDLE_BASE[count]]);
     def.label = MODES[PADDLE_BASE[count]].label + " \u00b7 " + MODES[base].label;
-    const cpuScheme = MODES[base].slots[1].schemes[0];
+    // The "Wall" difficulty (task 104) replaces every CPU side with a solid
+    // wall; CPU modes keep the base CPU brain.
+    const cpuScheme = base === "wall" ? "wall" : MODES[base].slots[1].schemes[0];
     def.slots = [Object.assign({}, MODES[base].slots[0])];
     for (let w = 1; w < count; w++) def.slots.push({ schemes: [cpuScheme], wall: w });
     MODES[key] = def;
@@ -457,6 +478,13 @@ function scoreElFor(id, cls) {
   el.className = cls;
   return el;
 }
+// True when the wall is solid BY DESIGN (it carries the "wall" scheme,
+// task 104) rather than solidified mid-match (task 103). Design walls are
+// boundaries, not players: no scoreboard block, no lives.
+const isDesignWall = (w) => slots.some(
+  (p) => p.wall === w.wall && p.schemes.some((s) => s.kind === "wall")
+);
+
 function buildScoreboard() {
   scoreboardEl.textContent = "";
   scoreEls = [];
@@ -464,8 +492,9 @@ function buildScoreboard() {
     // A wall gets a block when it carries a paddle, or when it was solidified
     // mid-match (task 103: its block stays, showing 0 lives, so the side that
     // fell out is visible for the rest of the match). Stationary walls
-    // (rectangle top/bottom) never get a block.
-    if (w.paddles.length === 0 && !w.solid) continue;
+    // (rectangle top/bottom) and design walls (the "wall" scheme, task 104 —
+    // solid from the start, never a player) never get a block.
+    if (w.paddles.length === 0 && (!w.solid || isDesignWall(w))) continue;
     const block = document.createElement("div");
     block.className = "score-block";
     const labelEl = scoreElFor("score-label-" + w.wall, "score-label");
@@ -655,7 +684,7 @@ function applyMode(name) {
 // wall, or a solidified wall that already fell to 0) in order.
 function scoreLine() {
   return walls
-    .filter((w) => w.paddles.length > 0 || w.solid)
+    .filter((w) => w.paddles.length > 0 || (w.solid && !isDesignWall(w)))
     .map((w) => state.lives[w.wall])
     .join("–");
 }
@@ -674,6 +703,7 @@ function controlsHintText() {
 }
 
 function winTitle(winnerWall) {
+  if (winnerWall < 0) return "WALL WINS!"; // the wall difficulty beat the player (task 104)
   const p = slots.find((s) => s.wall === winnerWall);
   if (p && p.kind === "human") {
     const n = slots.filter((s) => s.kind === "human").findIndex((s) => s === p) + 1;
@@ -779,11 +809,19 @@ startBtn.addEventListener("click", () => {
 // ---------- Flow control ----------
 function startGame() {
   state.lives = new Array(walls.length).fill(START_LIVES);
+  // Walls that never carry a paddle (the "Wall" difficulty, task 104) get 0
+  // lives, like a wall solidified mid-match — solid boundaries, not players.
+  for (const p of slots) {
+    if (p.schemes.some((s) => s.kind === "wall")) state.lives[p.wall] = 0;
+  }
   state.winnerWall = -1;
   // A new match restores any wall a previous match solidified (task 103):
-  // its paddle comes back, so every wall is live again.
+  // its paddle comes back, so every wall is live again. A "wall" scheme wall
+  // (task 104) is ALWAYS solid and is never restored.
   for (const w of walls) {
     if (!w.solid) continue;
+    // A "wall" scheme wall (task 104) is always solid — never restored.
+    if (slots.some((p) => p.wall === w.wall && p.schemes.some((s) => s.kind === "wall"))) continue;
     w.solid = false;
     for (const p of slots) if (p.wall === w.wall) p.inactive = false;
   }
@@ -799,7 +837,7 @@ function startGame() {
 // one wall is left (task 103); walls that hit zero mid-match are solidified
 // instead, so the play can continue.
 const liveWalls = () => walls.filter(
-  (w) => (w.paddles.length > 0 || w.solid) && state.lives[w.wall] > 0
+  (w) => w.paddles.length > 0 && state.lives[w.wall] > 0
 );
 
 // A wall's last life is gone (task 103, >2-paddle games): remove its paddle(s)
@@ -817,11 +855,16 @@ function solidifyWall(w) {
 function resetGame() {
   state.mode = STATE.READY;
   state.lives = new Array(walls.length).fill(START_LIVES);
+  for (const p of slots) {
+    if (p.schemes.some((s) => s.kind === "wall")) state.lives[p.wall] = 0;
+  }
   state.winnerWall = -1;
   // Ready screen shows a fresh field: undo any mid-match solidification
-  // (task 103), restoring every paddle.
+  // (task 103), restoring every paddle. A "wall" scheme wall (task 104) is
+  // always solid and is never restored.
   for (const w of walls) {
     if (!w.solid) continue;
+    if (slots.some((p) => p.wall === w.wall && p.schemes.some((s) => s.kind === "wall"))) continue;
     w.solid = false;
     for (const p of slots) if (p.wall === w.wall) p.inactive = false;
   }
@@ -915,9 +958,11 @@ function pointScored(escapedWall) {
   // standing wall wins. In a >2-paddle match the wall is solidified — the
   // ball bounces off its full face from now on — and the match continues.
   const live = liveWalls();
-  if (live.length === 1) {
+  if (live.length <= 1) {
     state.mode = STATE.GAME_OVER;
-    state.winnerWall = live[0] ? live[0].wall : escapedWall;
+    // In the "Wall" difficulty (task 104) the player's wall can be the last
+    // one to fall: then no wall wins — the wall wins (winnerWall -1).
+    state.winnerWall = live.length === 1 ? live[0].wall : -1;
     ball.vx = 0;
     ball.vy = 0;
     ball.spin = 0;
