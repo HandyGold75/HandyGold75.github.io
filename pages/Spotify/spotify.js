@@ -44,6 +44,11 @@
   var AUTHORIZE_URL = "https://accounts.spotify.com/authorize";
   var TOKEN_URL = "https://accounts.spotify.com/api/token";
   var ME_URL = "https://api.spotify.com/v1/me";
+  // Playback: the state is read via GET /me/player (display + controls, tasks
+  // 106/107); transport / seek / volume / shuffle / repeat are the matching
+  // PUTs on the same path (SKILL.md 4.4). A 404 here just means no device is
+  // playing - handled as an idle state, never an error.
+  var PLAYER_URL = "https://api.spotify.com/v1/me/player";
 
   // localStorage keys (hg75_ prefix, try/catch wrapped like everywhere else)
   var TOKEN_KEY = "hg75_spotify_token";       // JSON {access, refresh, expires}
@@ -180,6 +185,196 @@
     });
   }
 
+  // ---- authenticated API helper (shared by /me + /me/player) ----
+  // Runs an authorized request; on a 401 it refreshes the access token once
+  // and retries with the new token. A 401 that survives the refresh means the
+  // stored refresh token is dead (revoked / expired) -> the error carries
+  // e.dead = true so the UI can offer "connect again".
+  function authedFetch(url, opts, retryOn401) {
+    var t = loadToken();
+    if (!t) return Promise.reject(new Error("not connected"));
+    var o = opts || {};
+    var h = {};
+    for (var k in o.headers) { if (o.headers.hasOwnProperty(k)) h[k] = o.headers[k]; }
+    h.Authorization = "Bearer " + t.access;
+    return fetch(url, { method: o.method || "GET", headers: h, body: o.body })
+      .then(function (res) {
+        if (res.status === 401) {
+          var e = new Error("unauthorized"); e.status = 401;
+          throw e;
+        }
+        return res;
+      })
+      .catch(function (e) {
+        if (e && e.status === 401 && retryOn401) {
+          return refreshOnce()
+            .then(function () { return authedFetch(url, opts, false); })
+            .catch(function (re) { re.dead = true; throw re; });
+        }
+        throw e;
+      });
+  }
+
+  // ---- player state: display + controls (tasks 106 + 107) ----
+  // Poll GET /me/player every ~5 s (SKILL.md 4.4): renders the now-playing
+  // card. A 404 means no device is playing -> idle state, not an error.
+  var playerTimer = null;        // 5 s poll interval (setInterval id)
+  var progressTimer = null;       // 1 s elapsed-time ticker while playing
+  var playerState = null;         // last /me/player body (null = none known)
+  var playerBox = null;           // .np-box div (re-rendered in place)
+
+  function playerArtwork(track) {
+    // tracks carry the album's images; podcast episodes carry their own
+    var imgs = track && ((track.album && track.album.images) || track.images);
+    if (!imgs || !imgs.length) return null;
+    // middle-ish size: the array is large -> small; fall back to the smallest
+    return imgs[imgs.length - 2] ? imgs[imgs.length - 2].url : imgs[0].url;
+  }
+
+  function fmtTime(ms) {
+    if (ms == null || !isFinite(ms) || ms < 0) return "0:00";
+    var s = Math.round(ms / 1000);
+    return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+  }
+
+  function pickImage(url) {
+    // Spotify serves the artwork on its own CDN - never trust it blindly.
+    return url && /^https:\/\//i.test(url) ? url : "";
+  }
+
+  function renderPlayer(state) {
+    playerState = state;
+    if (!playerBox) return;
+    while (playerBox.firstChild) playerBox.removeChild(playerBox.firstChild);
+    // /me/player shape (Web API "Get Playback State", CurrentlyPlayingContext
+    // Object): the playing item is state.item (track or episode, with
+    // name/artists/album/duration_ms inside it); the position is top-level
+    // state.progress_ms.
+    var t = state && state.item;
+    var progMs = (state && typeof state.progress_ms === "number") ? state.progress_ms : 0;
+    if (!t || !t.name) {
+      // nothing playing (404 / no item): a quiet idle state, not an error
+      playerBox.appendChild(el("p", "np-idle", "Nothing playing" +
+        (state && state.device && state.device.name ? " on " + state.device.name : "")));
+      return;
+    }
+    var card = el("div", "np-card");
+    var art = el("div", "np-art");
+    var url = pickImage(playerArtwork(t));
+    if (url) {
+      var img = document.createElement("img");
+      img.src = url;
+      img.alt = (t.album && t.album.name ? t.album.name : t.name) + " artwork";
+      img.className = "np-artwork";
+      art.appendChild(img);
+    }
+    card.appendChild(art);
+    var info = el("div", "np-info");
+    var artists = (t.artists || []).map(function (a) { return a.name; }).join(", ");
+    info.appendChild(el("p", "np-title", t.name));
+    if (artists) info.appendChild(el("p", "np-artist", artists));
+    if (t.album && t.album.name) info.appendChild(el("p", "np-album", t.album.name));
+    card.appendChild(info);
+    playerBox.appendChild(card);
+
+    // progress bar (seeking is task 107); the bar is painted on each poll
+    var prog = el("div", "np-prog");
+    var fill = el("div", "np-fill");
+    prog.appendChild(fill);
+    playerBox.appendChild(prog);
+    var times = el("div", "np-times");
+    times.appendChild(el("span", "np-time", fmtTime(progMs)));
+    times.appendChild(el("span", "np-time", fmtTime(t.duration_ms || 0)));
+    playerBox.appendChild(times);
+    setBar(fill, progMs, t.duration_ms);
+    if (state.is_playing) {
+      // ticker: advance the elapsed label once per second while playing, so
+      // the display is smooth between 5 s polls. Each ticker is bound to the
+      // exact state object that spawned it - the next render stores a new
+      // state, which kills the old ticker (track change or pause alike).
+      if (progressTimer) clearInterval(progressTimer);
+      var startAt = Date.now() - progMs;
+      progressTimer = setInterval(function () {
+        if (playerState !== state) return; // superseded by a newer poll
+        var lbls = playerBox.querySelectorAll(".np-time");
+        if (lbls[0]) lbls[0].textContent = fmtTime(Date.now() - startAt);
+      }, 1000);
+    }
+  }
+
+  function setBar(fill, progMs, durMs) {
+    if (!fill || !durMs) return;
+    var pct = Math.max(0, Math.min(1, (progMs || 0) / durMs));
+    fill.style.width = (pct * 100).toFixed(2) + "%";
+  }
+
+  // One poll: get the state and render it. A 204 ("Playback not available
+  // or active" - the API's no-device answer; 404 treated the same, as some
+  // older responses used it) renders the idle state; the interval keeps
+  // running so playback is picked up automatically when a device plays.
+  function fetchPlayerState() {
+    authedFetch(PLAYER_URL, {}, true).then(function (res) {
+      if (res.status === 204 || res.status === 404) {
+        renderPlayer({});
+        return null;
+      }
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok || !data) {
+          var e = new Error("Spotify playback state failed (" + res.status + ")");
+          e.status = res.status;
+          throw e;
+        }
+        renderPlayer(data);
+        return data;
+      });
+    }).catch(function (e) {
+      onPlayerError(e);
+    });
+  }
+
+  function onPlayerError(e) {
+    if (e && (e.dead || e.status === 401 || /unauthorized/i.test(e.message))) {
+      // the refresh token was rejected/expired: the session is over
+      clearToken();
+      stopPlayer();
+      show("error", "Your Spotify session expired. Connect again.", "connect");
+      return;
+    }
+    // network / 5xx: transient - keep the last display, no alarm
+    if (typeof console !== "undefined" && console.warn) console.warn("player poll failed:", e && (e.message || e));
+  }
+
+  function stopPlayer() {
+    if (playerTimer) { clearInterval(playerTimer); playerTimer = null; }
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  }
+
+  // Start the poll loop (idempotent - called from render() once connected).
+  // Guards: needs a #spotify-widget container and a stored token.
+  function startPlayer() {
+    if (!playerBox || !loadToken()) return;
+    if (playerTimer) clearInterval(playerTimer);
+    playerTimer = setInterval(fetchPlayerState, 5000);
+    fetchPlayerState();
+  }
+
+  // single-flight refresh: a /me 401 and a /me/player 401 can land at the
+  // same moment; they must share ONE refresh call, because Spotify may rotate
+  // the refresh token and a second concurrent refresh would fail.
+  var refreshInFlight = null;
+  function refreshOnce() {
+    if (!refreshInFlight) {
+      refreshInFlight = refreshAccessToken().then(function (t) {
+        refreshInFlight = null;
+        return t;
+      }, function (e) {
+        refreshInFlight = null;
+        throw e;
+      });
+    }
+    return refreshInFlight;
+  }
+
   // GET /v1/me with the (possibly just refreshed) access token.
   // On 401 it refreshes once and retries; a second 401 means the account
   // link is dead (revoked / refresh token expired) -> clear + tell the user.
@@ -212,7 +407,7 @@
     }
     return once().catch(function (e) {
       if (e.status === 401) {
-        return refreshAccessToken().then(once).catch(function (re) {
+        return refreshOnce().then(once).catch(function (re) {
           re.dead = true; // the refresh token was rejected / expired
           throw re;
         });
@@ -340,6 +535,7 @@
     var box = document.getElementById("spotify-widget");
     if (!box) return;
     while (box.firstChild) box.removeChild(box.firstChild);
+    stopPlayer(); // any previous state's timers are gone with the DOM
 
     var t = loadToken();
     if (!t) {
@@ -356,11 +552,19 @@
 
     // token present: cached profile (fast) + live /me (authoritative)
     var cached = loadJson(PROFILE_KEY);
+    var profilePlaceholder;
     if (cached && cached.name) {
-      box.appendChild(userRow(cached));
+      profilePlaceholder = userRow(cached);
     } else {
-      box.appendChild(el("p", "spotify-hint", "Connected - loading your Spotify profile\u2026"));
+      profilePlaceholder = el("p", "spotify-hint", "Connected - loading your Spotify profile\u2026");
     }
+    box.appendChild(profilePlaceholder);
+    // now-playing area (task 106) + controls (task 107): its own box under
+    // the profile row so the /me profile swap below never touches it.
+    var npBox = el("div", "np-box");
+    box.appendChild(npBox);
+    setupPlayer(npBox);
+
     var actions = el("div", "spotify-actions");
     var disconnect = el("button", "btn", "Disconnect");
     disconnect.type = "button";
@@ -372,12 +576,13 @@
     box.appendChild(actions);
 
     fetchProfile().then(function (profile) {
-      // The first child is either the cached user row or a "loading" hint;
-      // either way the fresh /me result replaces it (covers both the
-      // instant-cache path and the cold "loading" path).
+      // Replace the profile row (cached or the "loading" hint) in place -
+      // identified by node identity, never by position, so the player box
+      // below it is never clobbered. (box.children is an HTMLCollection in a
+      // real browser: no indexOf on it.)
       var fresh = userRow(profile);
-      if (box.firstChild) box.replaceChild(fresh, box.firstChild);
-      else box.appendChild(fresh);
+      if (box.contains(profilePlaceholder)) box.replaceChild(fresh, profilePlaceholder);
+      else box.insertBefore(fresh, npBox);
     }).catch(function (e) {
       // 401 already retried with the refresh token; failing now means the
       // link is dead. Clear the dead credentials so the next click is clean.
@@ -406,11 +611,18 @@
     return row;
   }
 
+  // wire the player into a widget box (task 106 display, 107 controls)
+  function setupPlayer(np) {
+    playerBox = np;
+    startPlayer();
+  }
+
   // error / idle / "not connected yet" states
   function show(kind, message, withButton) {
     var box = document.getElementById("spotify-widget");
     if (!box) return;
     while (box.firstChild) box.removeChild(box.firstChild);
+    stopPlayer();
     box.appendChild(el("p", "spotify-hint " + (kind === "error" ? "spotify-error" : ""), message));
     if (withButton === "connect") box.appendChild(connectButton("Connect Spotify"));
   }
@@ -427,7 +639,7 @@
         render(); // shows cached profile immediately, confirms with /me
       } else if (t.refresh) {
         // access token expired but we have a refresh token: renew quietly
-        refreshAccessToken().then(function () {
+        refreshOnce().then(function () {
           render();
         }).catch(function (e) {
           clearToken();
@@ -462,8 +674,16 @@
       tokenIsFresh: tokenIsFresh,
       pkceVerifier: pkceVerifier,
       pkceChallenge: pkceChallenge,
+      // player (task 106 display; controls added in task 107)
+      authedFetch: authedFetch,
+      fetchPlayerState: fetchPlayerState,
+      renderPlayer: renderPlayer,
+      startPlayer: startPlayer,
+      stopPlayer: stopPlayer,
+      playerArtwork: playerArtwork,
+      fmtTime: fmtTime,
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY },
-      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES }
+      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL }
     };
     window.__spotify = api;
   }
