@@ -499,6 +499,27 @@ body.anim-close #showhide img {
   margin-top: 4px;
 }
 
+/* ---------- spotify token page (token viewer/editor, pages/Spotify/token.js) ---------- */
+.tok-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 12px auto;
+  max-width: 90%;
+}
+.tok-input {
+  flex: 1;
+  min-width: 0;
+  background: #121212;
+  color: #dff;
+  border: 2px solid #222;
+  border-radius: 8px;
+  font-family: "Hack", monospace;
+  font-size: 85%;
+  padding: 6px 8px;
+}
+
 /* ---------- small screens ---------- */
 @media (max-width: 600px) {
   #sidebar { width: 150px; }
