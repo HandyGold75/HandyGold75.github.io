@@ -519,6 +519,13 @@ body.anim-close #showhide img {
   font-size: 85%;
   padding: 6px 8px;
 }
+.tok-exp {
+  text-align: center;
+  color: #88b;
+  font-size: 90%;
+  min-height: 1.2em;
+  margin: 4px 0 10px;
+}
 
 /* ---------- small screens ---------- */
 @media (max-width: 600px) {

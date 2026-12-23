@@ -14,7 +14,7 @@
   var CLIENT_ID = "5f3d31d94a8c4526a0c9c656235c4385"; // same client as spotify.js
   var TOKEN_URL = "https://accounts.spotify.com/api/token";
 
-  var input = null, refreshBtn = null, copyBtn = null;
+  var input = null, refreshBtn = null, copyBtn = null, expEl = null;
 
   function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
   function lsSet(key, value) { try { localStorage.setItem(key, value); return true; } catch (e) { return false; } }
@@ -94,18 +94,59 @@
     }
   }
 
+  // Human-readable "Expires: ..." line for the access token: the wall-clock
+  // date of t.expires (epoch ms, as stored by spotify.js) plus a relative
+  // phrasing. Updates live while the input is edited and on a timer so the
+  // "in 9m 58s" / "3m 58s ago" phrasing stays current while the page is open.
+  function fmtAbs(ms) {
+    var d = new Date(ms);
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) +
+      " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  function fmtRel(ms) {
+    var diff = ms - Date.now();
+    var s = Math.round(Math.abs(diff) / 1000);
+    var txt;
+    if (s < 60) txt = s + "s";
+    else if (s < 3600) txt = Math.floor(s / 60) + "m " + (s % 60) + "s";
+    else if (s < 86400) txt = Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
+    else txt = Math.floor(s / 86400) + "d " + Math.floor((s % 86400) / 3600) + "h";
+    return diff >= 0 ? "in " + txt : txt + " ago";
+  }
+
+  function renderExpiry() {
+    if (!expEl) return;
+    var t = null;
+    try { t = JSON.parse(input.value); } catch (e) {}
+    if (!t || typeof t.expires !== "number" || !isFinite(t.expires)) {
+      expEl.textContent = "";
+      return;
+    }
+    expEl.textContent = "Expires: " + fmtAbs(t.expires) + " (" + fmtRel(t.expires) + ")";
+  }
+
   function init() {
     input = document.getElementById("tok-in");
     refreshBtn = document.getElementById("tok-refresh");
     copyBtn = document.getElementById("tok-copy");
+    expEl = document.getElementById("tok-exp");
     if (!input) return;
 
     // prefill with the stored value (empty string when none is stored)
     var raw = lsGet(TOKEN_KEY);
     input.value = raw === null ? "" : raw;
 
-    // every edit is the new cached value
-    input.addEventListener("input", function () { setInput(input.value); });
+    // every edit is the new cached value; the expiry line follows along
+    input.addEventListener("input", function () {
+      setInput(input.value);
+      renderExpiry();
+    });
+
+    // keep the relative part ("in 41m 38s" / "2m ago") current
+    setInterval(renderExpiry, 1000);
+    renderExpiry();
 
     refreshBtn.addEventListener("click", doRefresh);
     copyBtn.addEventListener("click", doCopy);
