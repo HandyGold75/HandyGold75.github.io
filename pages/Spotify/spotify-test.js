@@ -1,7 +1,8 @@
 // Deterministic test harness for pages/Spotify/spotify.js (task 85).
 // Stubs just enough DOM / browser API to load the real file (or a generated
 // copy with a fake CLIENT_ID), then drives its real logic (auth flow, code
-// exchange, token store, /me display, refresh, disconnect) through the
+// exchange, token store, /me display, now-playing display (task 106),
+// media controls (task 107), refresh, disconnect) through the
 // window.__spotify dev hook and the DOM the file builds.
 //
 // Run: node spotify-test.js
@@ -41,12 +42,17 @@ function makeEl(tag) {
     tagName: tag || "div",
     _cls: "",
     textContent: "",
+    title: "",
     alt: "",
     src: "",
     type: "",
+    disabled: false,
+    style: {},
     children: [],
     firstChild: null,
     _listeners: {},
+    // the control bars read this to map a click to a fraction of the bar
+    getBoundingClientRect() { return { left: 0, width: 200, top: 0, height: 8 }; },
     appendChild(c) { this.children.push(c); if (!this.firstChild) this.firstChild = c; return c; },
     removeChild(c) {
       const i = this.children.indexOf(c);
@@ -59,6 +65,11 @@ function makeEl(tag) {
       if (i >= 0) this.children[i] = newC;
       this.firstChild = this.children[0] || null;
       return oldC;
+    },
+    contains(other) {
+      // real DOM contains(): true if other is this node or any descendant
+      if (other === this) return true;
+      return this.children.some((c) => c.contains ? c.contains(other) : c === other);
     },
     setAttribute() {},
     querySelectorAll(sel) {
@@ -78,7 +89,9 @@ function makeEl(tag) {
       return out;
     },
     addEventListener(t, f) { (this._listeners[t] = this._listeners[t] || []).push(f); },
-    click() { (this._listeners["click"] || []).forEach((f) => f({})); },
+    // ev (e.g. {clientX}) is passed through so bar-click seek/volume can be
+    // tested deterministically against getBoundingClientRect() above.
+    click(ev) { (this._listeners["click"] || []).forEach((f) => f(ev || {})); },
     text() { // recursive text content (buttons can be nested in action rows)
       let s = this.textContent || "";
       for (const c of this.children) s += c.text ? c.text() : (c.textContent || "");
@@ -109,20 +122,29 @@ function findBtn(pred) {
   walk(widget);
   return out[0] || null;
 }
+// media-control buttons carry an aria-label/title (title = "Shuffle: off" etc.)
+function findCtrlBtn(title) { return findBtn((c) => c.title === title); }
 
 // ---------------------------------------------------------------- fetch mock
+// Queue entries: {status, body, match?}. An entry with a match is only
+// consumed by a call to exactly that URL (so /me and /me/player can be
+// queued independently); an entry without match matches any URL (positional,
+// as before) and is skipped over when a matched entry is still waiting.
 function makeFetch() {
   const calls = [];
-  let queue = []; // [{status, body}]
+  let queue = [];
   return {
     calls,
     queue,
     fn: (url, opts) => {
-      calls.push({ url: String(url), opts: opts || {}, body: opts && opts.body });
-      const next = queue.shift();
-      if (!next) {
-        return Promise.reject(new Error("no mock response queued for " + url));
+      const u = String(url);
+      calls.push({ url: u, opts: opts || {}, body: opts && opts.body });
+      let idx = -1;
+      for (let i = 0; i < queue.length; i++) {
+        if (!queue[i].match || queue[i].match === u) { idx = i; break; }
       }
+      if (idx < 0) return Promise.reject(new Error("no mock response queued for " + u));
+      const next = queue.splice(idx, 1)[0];
       return Promise.resolve({
         status: next.status,
         ok: next.status >= 200 && next.status < 300,
@@ -130,6 +152,35 @@ function makeFetch() {
       });
     }
   };
+}
+
+const TOKEN = "https://accounts.spotify.com/api/token";
+const ME = "https://api.spotify.com/v1/me";
+const PLAYER = "https://api.spotify.com/v1/me/player";
+
+// a realistic GET /me/player body (CurrentlyPlayingContextObject) for the
+// display tests: the item lives at state.item, the position at the top level
+function trackState(extra) {
+  const base = {
+    device: { id: "dev1", name: "Kitchen Sonos", is_active: true },
+    is_playing: false,
+    progress_ms: 60000,
+    item: {
+      name: "Stairway To Heaven",
+      artists: [{ name: "Led Zeppelin" }],
+      album: {
+        name: "Led Zeppelin IV",
+        images: [
+          { url: "https://i.s.example/l.jpg" },
+          { url: "https://i.s.example/m.jpg" },
+          { url: "https://i.s.example/s.jpg" }
+        ]
+      },
+      duration_ms: 300000
+    }
+  };
+  for (const k in (extra || {})) base[k] = extra[k];
+  return base;
 }
 
 // ---------------------------------------------------------------- the sandbox
@@ -186,14 +237,20 @@ function sandbox(opts) {
   const URLSearchParamsStub = URLSearchParams;
 
   const src = fs.readFileSync(path.join(__dirname, clientFile), "utf8");
+  // deterministic fake timers: the widget's 5 s poll + 1 s progress ticker
+  // register but never fire, so the suite stays deterministic and the node
+  // process can exit.
+  const timers = [];
+  const fakeSetInterval = (fn, ms) => { timers.push({ fn, ms, dead: false }); return timers.length; };
+  const fakeClearInterval = (id) => { if (id && timers[id - 1]) timers[id - 1].dead = true; };
   const fn = new Function("window", "document", "location", "history", "fetch",
-    "localStorage", "btoa", "URLSearchParams", "TextEncoder",
+    "localStorage", "btoa", "URLSearchParams", "TextEncoder", "setInterval", "clearInterval",
     src + "\n;return window.__spotify;");
   const api = fn(window, document, location, history, fetchMock.fn,
     storage, (s) => Buffer.from(String(s), "binary").toString("base64"),
-    URLSearchParamsStub, TextEncoderStub);
+    URLSearchParamsStub, TextEncoderStub, fakeSetInterval, fakeClearInterval);
   if (!api) throw new Error("dev hook missing");
-  return { api, storage, document, location, history, fetchMock,
+  return { api, storage, document, location, history, fetchMock, timers,
     get assigned() { return assigned; } };
 }
 
@@ -255,9 +312,10 @@ function sandbox(opts) {
     fresh();
     const f = makeFetch();
     f.queue.push(
-      { status: 200, body: { access_token: "AT1", refresh_token: "RT1", expires_in: 3600 } },   // token exchange
-      { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" } },   // /v1/me (exchange callback)
-      { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" } }    // /v1/me (render confirm)
+      { status: 200, body: { access_token: "AT1", refresh_token: "RT1", expires_in: 3600 }, match: TOKEN },   // token exchange
+      { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" }, match: ME },     // /v1/me (exchange callback)
+      { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" }, match: ME },     // /v1/me (render confirm)
+      { status: 200, body: trackState(), match: PLAYER }                                                            // /me/player (player poll)
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     // seed a pending PKCE state as startAuth would
@@ -277,7 +335,7 @@ function sandbox(opts) {
     check("callback: tokens stored (access/refresh)", tok && tok.access === "AT1" && tok.refresh === "RT1");
     check("callback: pending PKCE state cleared", s.storage.getItem("hg75_spotify_pkce") === null);
     check("callback: query string cleaned from URL", s.location.search === "" && s.location.href === "http://localhost:8931/pages/Spotify/spotify.html");
-    check("callback: /me called with Bearer AT1", f.calls.length === 3 && f.calls[1].url === "https://api.spotify.com/v1/me" && f.calls[1].opts.headers.Authorization === "Bearer AT1");
+    check("callback: /me called with Bearer AT1", f.calls.filter((c) => c.url === ME).length === 2 && f.calls[1].url === ME && f.calls[1].opts.headers.Authorization === "Bearer AT1");
     check("callback: profile cached", prof && prof.name === "HandyGold75" && prof.product === "premium");
     const userRows = widget.byClass("spotify-user");
     check("callback: exactly one user row on page", userRows.length === 1 && userRows[0].text().indexOf("HandyGold75") >= 0);
@@ -315,16 +373,29 @@ function sandbox(opts) {
   {
     fresh();
     const f = makeFetch();
-    f.queue.push({ status: 200, body: { display_name: "HandyGold75", product: "premium" } });
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER }
+    );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
     s.storage.setItem("hg75_spotify_profile", JSON.stringify({ name: "HandyGold75", product: "premium", avatar: null }));
     s.document._domReady();
     await ticks();
-    check("reload: no token exchange on fresh load", !f.calls.some((c) => c.url === "https://accounts.spotify.com/api/token"));
-    check("reload: /me re-confirmed with stored Bearer", f.calls.length === 1 && f.calls[0].opts.headers.Authorization === "Bearer AT9");
+    check("reload: no token exchange on fresh load", !f.calls.some((c) => c.url === TOKEN));
+    check("reload: /me re-confirmed with stored Bearer", f.calls.filter((c) => c.url === ME).length === 1 && f.calls[0].opts.headers.Authorization === "Bearer AT9");
     const userRows = widget.byClass("spotify-user");
     check("reload: username painted (cached + confirmed)", userRows.length === 1 && userRows[0].text().indexOf("HandyGold75") >= 0);
+    // the player poll ran in parallel and rendered the now-playing card
+    const np = widget.byClass("np-box")[0];
+    const title = np && np.byClass("np-title")[0];
+    const art = np && np.byClass("np-artwork")[0];
+    check("reload: now-playing card rendered (title + middle artwork)",
+      !!title && title.textContent === "Stairway To Heaven" && !!art && art.src === "https://i.s.example/m.jpg");
+    const fill = np && np.byClass("np-fill")[0];
+    check("reload: progress bar at 20% (60s of 300s)", !!fill && fill.style.width === "20.00%");
+    const times = np && np.byClass("np-time");
+    check("reload: elapsed/total labels 1:00 / 5:00", !!times && times.length === 2 && times[0].textContent === "1:00" && times[1].textContent === "5:00");
   }
 
   // ---- 8: reload with expired token + refresh token -> quiet refresh ----
@@ -332,8 +403,9 @@ function sandbox(opts) {
     fresh();
     const f = makeFetch();
     f.queue.push(
-      { status: 200, body: { access_token: "AT2", refresh_token: "RT2", expires_in: 3600 } }, // refresh
-      { status: 200, body: { display_name: "HandyGold75", product: "free" } }                 // /v1/me
+      { status: 200, body: { access_token: "AT2", refresh_token: "RT2", expires_in: 3600 }, match: TOKEN }, // refresh
+      { status: 200, body: { display_name: "HandyGold75", product: "free" }, match: ME },                  // /v1/me
+      { status: 200, body: trackState(), match: PLAYER }                                                   // /me/player
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "OLD", refresh: "RT0", expires: Date.now() - 1000 }));
@@ -343,7 +415,7 @@ function sandbox(opts) {
     check("refresh: token endpoint used grant_type=refresh_token", f.calls[0].url === "https://accounts.spotify.com/api/token" && body.get("grant_type") === "refresh_token" && body.get("refresh_token") === "RT0");
     const tok = JSON.parse(s.storage.getItem("hg75_spotify_token") || "null");
     check("refresh: new access token stored", tok && tok.access === "AT2" && tok.refresh === "RT2");
-    check("refresh: profile loaded with the new token", f.calls[1] && f.calls[1].opts.headers.Authorization === "Bearer AT2");
+    check("refresh: profile loaded with the new token", f.calls.filter((c) => c.url === ME).length === 1 && f.calls[1].opts.headers.Authorization === "Bearer AT2");
   }
 
   // ---- 9: /me 401 -> refresh once -> retry succeeds (username shown) ----
@@ -351,17 +423,18 @@ function sandbox(opts) {
     fresh();
     const f = makeFetch();
     f.queue.push(
-      { status: 401, body: {} },                                                                 // /v1/me first try
-      { status: 200, body: { access_token: "AT3", refresh_token: "RT3", expires_in: 3600 } },    // refresh
-      { status: 200, body: { display_name: "HandyGold75" } },                                    // /v1/me retry
-      { status: 200, body: { display_name: "HandyGold75" } }                                      // /v1/me render confirm
+      { status: 401, body: {}, match: ME },                                                       // /v1/me first try
+      { status: 200, body: { access_token: "AT3", refresh_token: "RT3", expires_in: 3600 }, match: TOKEN }, // refresh (shared)
+      { status: 200, body: { display_name: "HandyGold75" }, match: ME },                          // /v1/me retry
+      { status: 200, body: { display_name: "HandyGold75" }, match: ME },                          // /v1/me render confirm
+      { status: 200, body: trackState(), match: PLAYER }                                          // /me/player poll
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATX", refresh: "RTX", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
-    check("401: /me retried exactly twice (401, then ok)", f.calls.filter((c) => c.url === "https://api.spotify.com/v1/me").length === 2);
-    check("401: refresh used stored refresh token", new URLSearchParams(f.calls[1].body).get("refresh_token") === "RTX");
+    check("401: /me retried exactly twice (401, then ok)", f.calls.filter((c) => c.url === ME).length === 2);
+    check("401: refresh used stored refresh token", new URLSearchParams(f.calls.filter((c) => c.url === TOKEN)[0].body).get("refresh_token") === "RTX");
     const userRows = widget.byClass("spotify-user");
     check("401: username shown after retry", userRows.length === 1 && userRows[0].text().indexOf("HandyGold75") >= 0);
   }
@@ -371,9 +444,10 @@ function sandbox(opts) {
     fresh();
     const f = makeFetch();
     f.queue.push(
-      { status: 401, body: {} },
-      { status: 400, body: { error: "invalid_grant", error_description: "Refresh token expired" } },
-      { status: 401, body: {} } // second /v1/me attempt (retry loop)
+      { status: 401, body: {}, match: ME },                                                                                   // /v1/me first try
+      { status: 400, body: { error: "invalid_grant", error_description: "Refresh token expired" }, match: TOKEN },            // refresh -> dead
+      { status: 401, body: {}, match: PLAYER },                                                                                // /me/player first try
+      { status: 401, body: { error: "unauthorized" }, match: ME }                                                              // /v1/me retry fails too
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATX", refresh: "RTX", expires: Date.now() + 3600000 }));
@@ -389,7 +463,10 @@ function sandbox(opts) {
   {
     fresh();
     const f = makeFetch();
-    f.queue.push({ status: 200, body: { display_name: "HandyGold75" } });
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER }
+    );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
     s.storage.setItem("hg75_spotify_profile", JSON.stringify({ name: "HandyGold75" }));
@@ -402,6 +479,277 @@ function sandbox(opts) {
     check("disconnect: profile cleared", s.storage.getItem("hg75_spotify_profile") === null);
     check("disconnect: back to 'not connected' state",
       widget.children.some((c) => c.text().indexOf("not connected") >= 0));
+  }
+
+  // ---- 12: /me/player 404 (no device playing) -> idle line, not an error ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 404, body: {}, match: PLAYER }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    const idle = np && np.byClass("np-idle")[0];
+    check("404: idle 'Nothing playing' line rendered", !!idle && idle.textContent === "Nothing playing");
+    check("404: no error shown, no token cleared",
+      !widget.children.some((c) => c.text().indexOf("session expired") >= 0) &&
+      s.storage.getItem("hg75_spotify_token") !== null);
+    check("404: no card (title) rendered", !(np && np.byClass("np-title")[0]));
+  }
+
+  // ---- 13: player poll 401 -> refresh once -> retry with the NEW token ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 401, body: {}, match: PLAYER },                                                  // poll: stale access token
+      { status: 200, body: { access_token: "AT4", refresh_token: "RT4", expires_in: 3600 }, match: TOKEN }, // refresh
+      { status: 200, body: trackState(), match: PLAYER }                                         // poll: retry
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "OLD", refresh: "RT0", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const playerCalls = f.calls.filter((c) => c.url === PLAYER);
+    check("player 401: poll retried exactly twice (401, then ok)", playerCalls.length === 2);
+    check("player 401: retry used the refreshed Bearer token",
+      playerCalls.length === 2 && playerCalls[1].opts.headers.Authorization === "Bearer AT4");
+    const tok = JSON.parse(s.storage.getItem("hg75_spotify_token") || "null");
+    check("player 401: new access token stored, no session expiry UI",
+      tok && tok.access === "AT4" && !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
+  }
+
+  // ---- 14: fmtTime / artwork picking / image sanitization (pure helpers) ----
+  {
+    const s = sandbox({ fetchMock: makeFetch(), search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    check("fmtTime: 0 -> 0:00", s.api.fmtTime(0) === "0:00");
+    check("fmtTime: 65000 -> 1:05", s.api.fmtTime(65000) === "1:05");
+    check("fmtTime: 3599000 -> 59:59", s.api.fmtTime(3599000) === "59:59");
+    check("fmtTime: null/NaN/negative -> 0:00", s.api.fmtTime(null) === "0:00" && s.api.fmtTime(NaN) === "0:00" && s.api.fmtTime(-5) === "0:00");
+    check("artwork: middle image picked (large->small, middle)",
+      s.api.playerArtwork(trackState().item) === "https://i.s.example/m.jpg");
+    check("artwork: single image falls back to it",
+      s.api.playerArtwork({ album: { images: [{ url: "https://x/1.jpg" }] } }) === "https://x/1.jpg");
+    check("artwork: no album -> null", s.api.playerArtwork({ name: "t" }) === null);
+  }
+
+  // ---- 15: non-https artwork url is dropped (no broken/unsafe img) ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ item: { name: "T", artists: [], album: { name: "A", images: [{ url: "javascript:alert(1)" }, { url: "file:///etc/passwd" }] } } }), match: PLAYER }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    const art = np && np.byClass("np-artwork")[0];
+    const title = np && np.byClass("np-title")[0];
+    check("sanitize: no <img> rendered for non-https artwork", !art);
+    check("sanitize: track still renders without artwork", !!title && title.textContent === "T");
+  }
+
+  // ---- 16: transport row rendered + play/pause toggles the right call ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ is_playing: true }), match: PLAYER },       // poll 1: playing
+      { status: 204, body: null, match: PLAYER + "/pause" },                        // PUT /pause
+      { status: 204, body: null, match: PLAYER },                                     // re-poll after pause -> idle
+      { status: 204, body: null, match: PLAYER + "/play" },                           // PUT /play
+      { status: 200, body: trackState({ is_playing: false }), match: PLAYER }         // re-poll after play -> paused
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    const pauseBtn = findCtrlBtn("Pause");
+    check("controls: transport row present (shuffle/prev/pause/next/repeat)",
+      !!pauseBtn && !!findCtrlBtn("Previous track") && !!findCtrlBtn("Next track") &&
+      !!findCtrlBtn("Shuffle: off") &&
+      !!findCtrlBtn("Repeat: off"));
+    const volRow = np.byClass("np-row")[1];
+    check("controls: volume row present ([-][bar][+])", !!volRow && volRow.children.length === 3 &&
+      !!findCtrlBtn("Volume down") && !!findCtrlBtn("Volume up"));
+    // playing -> the toggle must PUT /pause (not /play)
+    if (pauseBtn) pauseBtn.click();
+    await ticks();
+    const pauseCall = f.calls.find((c) => c.url === PLAYER + "/pause");
+    check("controls: play/pause PUTs /pause when playing", !!pauseCall && pauseCall.opts.method === "PUT");
+    await ticks();
+    check("controls: re-polled after control (204 rendered idle)",
+      widget.byClass("np-idle")[0] && f.calls.filter((c) => c.url === PLAYER).length === 2);
+    // now paused -> the button flipped to Play and the toggle PUTs /play
+    const playBtn = findCtrlBtn("Play");
+    check("controls: button icon flipped to Play when paused", !!playBtn);
+    if (playBtn) playBtn.click();
+    await ticks();
+    const playCall = f.calls.find((c) => c.url === PLAYER + "/play");
+    check("controls: play/pause PUTs /play when paused", !!playCall && playCall.opts.method === "PUT");
+  }
+
+  // ---- 17: next / previous + seek (buttons, bar click, clamping) ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track, at 60 s)
+      { status: 204, body: null, match: PLAYER + "/next" },                                          // PUT /next
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
+      { status: 204, body: null, match: PLAYER + "/previous" },                                       // PUT /previous
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
+      { status: 204, body: null, match: PLAYER + "/position?position_ms=65000" },                     // +5 s seek
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
+      { status: 204, body: null, match: PLAYER + "/position?position_ms=55000" },                     // -5 s seek
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
+      { status: 204, body: null, match: PLAYER + "/position?position_ms=75000" },                     // bar-click seek (25%)
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
+      { status: 204, body: null, match: PLAYER + "/position?position_ms=0" },                         // clamped actSeek(-999)
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER }                        // re-poll
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    findCtrlBtn("Next track").click();
+    await ticks();
+    check("controls: next PUTs /next", f.calls.some((c) => c.url === PLAYER + "/next" && c.opts.method === "PUT"));
+    findCtrlBtn("Previous track").click();
+    await ticks();
+    check("controls: prev PUTs /previous", f.calls.some((c) => c.url === PLAYER + "/previous" && c.opts.method === "PUT"));
+    findCtrlBtn("Seek forward 5 seconds").click();
+    await ticks();
+    const fwd = f.calls.find((c) => c.url.indexOf(PLAYER + "/position?position_ms=") === 0 && c.url.indexOf("65000") >= 0);
+    check("controls: +5 s seek PUTs /position?position_ms=65000 (60 s + 5 s)", !!fwd);
+    const back = findCtrlBtn("Seek back 5 seconds");
+    back.click();
+    await ticks();
+    check("controls: -5 s seek PUTs position_ms=55000 (60 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=55000"));
+    // bar click at 25% of a 300000 ms track -> 75000 ms (bar width 200, clientX 50)
+    const bar = np.byClass("np-prog")[0];
+    bar.click({ clientX: 50 });
+    await ticks();
+    check("controls: bar click PUTs /position?position_ms=75000 (25% of 5:00)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=75000"));
+    // clamping: actSeek(-999) must be clamped to 0, not a negative ms
+    s.api.actSeek(-999);
+    await ticks();
+    check("controls: actSeek clamps to [0, duration]", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=0"));
+  }
+
+  // ---- 18: volume (bar + steps), shuffle + repeat cycle ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                                      // poll 1
+      { status: 204, body: null, match: PLAYER + "/volume?volume_percent=50" },                 // volume bar -> 50
+      { status: 200, body: trackState({}), match: PLAYER },                                      // re-poll
+      { status: 204, body: null, match: PLAYER + "/volume?volume_percent=60" },                 // volume up -> 60
+      { status: 200, body: trackState({}), match: PLAYER },                                      // re-poll
+      { status: 204, body: null, match: PLAYER + "/shuffle?state=true" },                        // shuffle on
+      { status: 200, body: trackState({}), match: PLAYER },                                      // re-poll
+      { status: 204, body: null, match: PLAYER + "/repeat?state=context" },                      // repeat -> context
+      { status: 200, body: trackState({ repeat_state: "context" }), match: PLAYER },            // re-poll
+      { status: 204, body: null, match: PLAYER + "/repeat?state=track" },                        // repeat -> track
+      { status: 200, body: trackState({ repeat_state: "track" }), match: PLAYER },              // re-poll
+      { status: 204, body: null, match: PLAYER + "/repeat?state=off" },                          // repeat -> off (cycle closed)
+      { status: 200, body: trackState({ repeat_state: "off" }), match: PLAYER }                 // re-poll
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    // volume bar click at 50% -> 50 (the bar shows 50.0% on the next render)
+    const volBar = np.byClass("np-prog")[1];
+    volBar.click({ clientX: 100 });
+    await ticks();
+    check("controls: volume bar click PUTs /volume?volume_percent=50", f.calls.some((c) => c.url === PLAYER + "/volume?volume_percent=50"));
+    const np2 = widget.byClass("np-box")[0];
+    const volFill = np2.byClass("np-prog")[1].children[0];
+    check("controls: volume bar now shows 50% (tracks the last value set)", volFill && volFill.style.width === "50.0%");
+    findCtrlBtn("Volume up").click();
+    await ticks();
+    check("controls: volume up PUTs 60 (50 + 1 step)", f.calls.some((c) => c.url === PLAYER + "/volume?volume_percent=60"));
+    // shuffle off -> on
+    findCtrlBtn("Shuffle: off").click();
+    await ticks();
+    check("controls: shuffle PUTs /shuffle?state=true", f.calls.some((c) => c.url === PLAYER + "/shuffle?state=true"));
+    // repeat cycles off -> context -> track -> off
+    findCtrlBtn("Repeat: off").click();
+    await ticks();
+    check("controls: repeat PUTs state=context", f.calls.some((c) => c.url === PLAYER + "/repeat?state=context"));
+    check("controls: repeat button highlighted when active",
+      (() => { const b = findCtrlBtn("Repeat: context"); return b && b.className.indexOf("np-on") >= 0; })());
+    findCtrlBtn("Repeat: context").click();
+    await ticks();
+    check("controls: repeat PUTs state=track", f.calls.some((c) => c.url === PLAYER + "/repeat?state=track"));
+    findCtrlBtn("Repeat: track").click();
+    await ticks();
+    check("controls: repeat PUTs state=off (cycle closed)", f.calls.some((c) => c.url === PLAYER + "/repeat?state=off"));
+  }
+
+  // ---- 19: idle (204) -> controls rendered but disabled ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 204, body: null, match: PLAYER }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    const buttons = [];
+    (function walk(n) { for (const c of n.children) { if (c.type === "button") buttons.push(c); walk(c); } })(np);
+    check("idle: control buttons rendered with the transport set", buttons.length === 7 &&
+      findCtrlBtn("Play") && findCtrlBtn("Next track") && findCtrlBtn("Volume down"));
+    check("idle: all control buttons disabled (no active device)", buttons.length === 7 && buttons.every((b) => b.disabled));
+    // a 204 poll = nothing playing: no card, idle line
+    check("idle: 'Nothing playing' line, no now-playing card", !!np.byClass("np-idle")[0] && !np.byClass("np-title")[0]);
+  }
+
+  // ---- 20: control PUT 401 -> refresh once -> retry (shares the /me 401 path) ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                                       // poll 1
+      { status: 401, body: {}, match: PLAYER + "/next" },                                         // PUT /next: stale token
+      { status: 200, body: { access_token: "AT7", refresh_token: "RT7", expires_in: 3600 }, match: TOKEN },  // refresh
+      { status: 204, body: null, match: PLAYER + "/next" },                                       // PUT /next retry (new token)
+      { status: 200, body: trackState({}), match: PLAYER }                                        // re-poll after control
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "OLD", refresh: "RT0", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    findCtrlBtn("Next track").click();
+    await ticks();
+    const nextCalls = f.calls.filter((c) => c.url === PLAYER + "/next");
+    check("control 401: /next retried exactly twice (401, then ok)", nextCalls.length === 2);
+    check("control 401: retry used the refreshed Bearer token",
+      nextCalls.length === 2 && nextCalls[1].opts.headers.Authorization === "Bearer AT7");
+    check("control 401: no session-expiry UI (refresh succeeded)",
+      !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
   }
 
   // ---------------------------------------------------------------- summary
