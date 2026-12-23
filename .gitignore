@@ -9,3 +9,5 @@ Thumbs.db
 .idea/
 _test_spotify_real.js
 _test_spotify_placeholder.js
+# local staging area: restored old-site icon SVGs — copy into docs/assets/ on first use, never ship the folder itself
+icons_old/
