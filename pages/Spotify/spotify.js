@@ -225,6 +225,8 @@
   var progressTimer = null;       // 1 s elapsed-time ticker while playing
   var playerState = null;         // last /me/player body (null = none known)
   var playerBox = null;           // .np-box div (re-rendered in place)
+  var refreshTimer = null;        // one-shot proactive token refresh (task 108)
+  var REFRESH_MARGIN_MS = 10 * 60 * 1000; // refresh this long BEFORE expiry
 
   // read + clamp the stored interval: anything that is not an integer in
   // 1..10 seconds falls back to the default
@@ -403,6 +405,29 @@
     if (playerTimer) clearInterval(playerTimer);
     playerTimer = setInterval(fetchPlayerState, loadPollInterval() * 1000);
     fetchPlayerState();
+    scheduleRefresh(); // proactively renew the token before it dies (task 108)
+  }
+
+  // Proactively refresh the access token while the tab is open (task 108), so
+  // it never lapses into "Connect again". It is a one-shot set for the moment
+  // the stored token expires (minus a 10 min margin); it fires at most once
+  // per expiry. refreshOnce() is single-flight, so this never double-refreshes
+  // against the reactive 401 path. On failure nothing is cleared - the poll /
+  // control 401 retry (refreshOnce there) is the fallback, and a genuinely
+  // dead refresh token is what finally shows "Connect again".
+  function scheduleRefresh() {
+    if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
+    var t = loadToken();
+    if (!t || !t.refresh || !isFinite(t.expires)) return;
+    var delay = (t.expires - REFRESH_MARGIN_MS) - Date.now();
+    if (delay < 1000) return; // already inside the margin: let the 401 path do it
+    refreshTimer = setTimeout(function () {
+      refreshTimer = null;
+      // the profile cache is kept: it belongs to the account, not the token
+      refreshOnce().catch(function () {
+        // silent here - the 401 retry handles the real decision
+      });
+    }, delay);
   }
 
   // ---- media controls (task 107) ----
@@ -880,6 +905,8 @@
       // poll interval: task 111 (1..10 s, user-selectable)
       setPollInterval: setPollInterval,
       loadPollInterval: loadPollInterval,
+      // proactive token refresh: task 108
+      scheduleRefresh: scheduleRefresh,
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY },
       config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL, DEFAULT_POLL: DEFAULT_POLL }
     };

@@ -251,15 +251,22 @@ function sandbox(opts) {
   const timers = [];
   const fakeSetInterval = (fn, ms) => { timers.push({ fn, ms, dead: false }); return timers.length; };
   const fakeClearInterval = (id) => { if (id && timers[id - 1]) timers[id - 1].dead = true; };
+  // one-shot fakes too (the proactive token refresh, task 108): a REAL Node
+  // timer here would keep the process alive for its delay.
+  const timeouts = [];
+  const fakeSetTimeout = (fn, ms) => { timeouts.push({ fn, ms, dead: false }); return timeouts.length; };
+  const fakeClearTimeout = (id) => { if (id && timeouts[id - 1]) timeouts[id - 1].dead = true; };
   const fn = new Function("window", "document", "location", "history", "fetch",
     "localStorage", "btoa", "URLSearchParams", "TextEncoder", "setInterval", "clearInterval",
+    "setTimeout", "clearTimeout",
     src + "\n;return window.__spotify;");
   const api = fn(window, document, location, history, fetchMock.fn,
     storage, (s) => Buffer.from(String(s), "binary").toString("base64"),
-    URLSearchParamsStub, TextEncoderStub, fakeSetInterval, fakeClearInterval);
+    URLSearchParamsStub, TextEncoderStub, fakeSetInterval, fakeClearInterval,
+    fakeSetTimeout, fakeClearTimeout);
   if (!api) throw new Error("dev hook missing");
   widget._storage = storage; // fresh() clears the previous sandbox's storage
-  return { api, storage, document, location, history, fetchMock, timers,
+  return { api, storage, document, location, history, fetchMock, timers, timeouts,
     get assigned() { return assigned; } };
 }
 
@@ -825,6 +832,65 @@ function sandbox(opts) {
     check("poll: out-of-range stored value clamps back to default 5 s", s2.api.loadPollInterval() === 5);
     s2.storage.setItem("hg75_spotify_poll", "not-a-number");
     check("poll: garbage stored value falls back to default 5 s", s2.api.loadPollInterval() === 5);
+  }
+
+  // ---- 22: proactive token refresh (task 108) - one-shot ahead of expiry ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER },
+      { status: 200, body: { access_token: "AT_FRESH", refresh_token: "RT_FRESH", expires_in: 3600 }, match: TOKEN }
+    );
+    // token expires in 30 min -> the proactive refresh is scheduled 20 min
+    // out (expiry minus the 10 min margin)
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT_OLD", refresh: "RT_OLD", expires: Date.now() + 30 * 60 * 1000 }));
+    s.document._domReady();
+    await ticks();
+    check("refresh: a one-shot proactive timer is scheduled ~20 min out (30 min - 10 min margin)",
+      s.timeouts.length === 1 && Math.abs(s.timeouts[0].ms - 20 * 60 * 1000) < 5000);
+    // fire the timer: the refresh endpoint is hit with the refresh token and the
+    // new access token is stored - no "Connect again", just a quiet renewal
+    s.timeouts[0].fn();
+    await ticks();
+    const tok = JSON.parse(s.storage.getItem("hg75_spotify_token") || "null");
+    check("refresh: firing the timer renews the access token", tok && tok.access === "AT_FRESH" && tok.refresh === "RT_FRESH");
+    check("refresh: the renewal used grant_type=refresh_token",
+      f.calls.some((c) => c.url === TOKEN && new URLSearchParams(c.body).get("grant_type") === "refresh_token"));
+    check("refresh: no session-expiry UI after a successful proactive refresh",
+      !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
+  }
+
+  // ---- 23: proactive refresh is NOT scheduled when it can't help ----
+  {
+    // already inside the 10 min margin: the reactive 401 path owns the renewal
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT", refresh: "RT", expires: Date.now() + 5 * 60 * 1000 }));
+    s.document._domReady();
+    await ticks();
+    check("refresh: inside the 10 min margin -> no proactive timer (401 path handles it)", s.timeouts.length === 0);
+  }
+  {
+    // no refresh token at all: nothing to renew with
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT", refresh: null, expires: Date.now() + 30 * 60 * 1000 }));
+    s.document._domReady();
+    await ticks();
+    check("refresh: no refresh token -> no proactive timer", s.timeouts.length === 0);
   }
 
   // ---------------------------------------------------------------- summary
