@@ -735,12 +735,21 @@ function sandbox(opts) {
     check("controls: repeat PUTs state=context", f.calls.some((c) => c.url === PLAYER + "/repeat?state=context"));
     check("controls: repeat button highlighted when active",
       (() => { const b = findCtrlBtn("Repeat: context"); return b && b.className.indexOf("np-on") >= 0; })());
+    check("controls: repeat context (all) has NO '1' badge",
+      (() => { const b = findCtrlBtn("Repeat: context"); return !b || !b.children.some((c) => c.className === "np-repeat-one"); })());
     findCtrlBtn("Repeat: context").click();
     await ticks();
     check("controls: repeat PUTs state=track", f.calls.some((c) => c.url === PLAYER + "/repeat?state=track"));
+    // repeat-one (track) must be visually distinct from repeat-all (context):
+    // a "1" badge on the button (task 109)
+    check("controls: repeat track shows the '1' badge",
+      (() => { const b = findCtrlBtn("Repeat: track");
+               return b && b.children.some((c) => c.className === "np-repeat-one" && c.textContent === "1"); })());
     findCtrlBtn("Repeat: track").click();
     await ticks();
     check("controls: repeat PUTs state=off (cycle closed)", f.calls.some((c) => c.url === PLAYER + "/repeat?state=off"));
+    check("controls: repeat off shows no '1' badge",
+      (() => { const b = findCtrlBtn("Repeat: off"); return !b || !b.children.some((c) => c.className === "np-repeat-one"); })());
   }
 
   // ---- 19: idle (204) -> controls rendered but disabled ----

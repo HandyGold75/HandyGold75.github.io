@@ -509,6 +509,16 @@
     r1.appendChild(npBtn("Next", "Next track", !active, actNext));
     var rp = npBtn("Repeat", "Repeat: " + repeatMode, !active, actRepeatCycle);
     if (repeatMode !== "off") rp.className += " np-on";
+    // repeat-one (track) vs repeat-all (context): the API has three states
+    // (off/context/track) but only one icon, so repeat-one gets a small "1"
+    // badge (like the reference player) - the two on-states must look
+    // different or the cycle is not visible (task 109).
+    if (repeatMode === "track") {
+      var b = document.createElement("span");
+      b.className = "np-repeat-one";
+      b.textContent = "1";
+      rp.appendChild(b);
+    }
     r1.appendChild(rp);
     ctrl.appendChild(r1);
 
