@@ -96,6 +96,7 @@ function makeEl(tag) {
     // tested deterministically against getBoundingClientRect() above.
     click(ev) { (this._listeners["click"] || []).forEach((f) => f(ev || {})); },
     change(ev) { (this._listeners["change"] || []).forEach((f) => f(ev || {})); },
+    mousedown(ev) { (this._listeners["mousedown"] || []).forEach((f) => f(ev || {})); },
     text() { // recursive text content (buttons can be nested in action rows)
       let s = this.textContent || "";
       for (const c of this.children) s += c.text ? c.text() : (c.textContent || "");
@@ -103,9 +104,15 @@ function makeEl(tag) {
     }
   };
   Object.defineProperty(el, "className", {
-    get() { return this._cls || ""; },
-    set(v) { this._cls = v; }
+    get() { return el._cls || ""; },
+    set(v) { el._cls = v; }
   });
+  // a minimal classList, synced with the className getter/setter above
+  el.classList = {
+    add(c) { if ((" " + (el._cls || "") + " ").indexOf(" " + c + " ") < 0) el._cls = (el._cls ? el._cls + " " : "") + c; },
+    remove(c) { el._cls = (" " + (el._cls || "") + " ").split(" " + c + " ").join(" ").replace(/^\s+|\s+$/g, ""); },
+    contains(c) { return (" " + (el._cls || "") + " ").indexOf(" " + c + " ") >= 0; }
+  };
   return el;
 }
 const widget = makeEl("div");
@@ -116,6 +123,7 @@ const els = { "spotify-widget": widget };
 function fresh() {
   while (widget.children.length) widget.removeChild(widget.children[0]);
   if (widget._storage) for (const k of Object.keys(widget._storage._d)) delete widget._storage._d[k];
+  if (widget._wl) for (const k of Object.keys(widget._wl)) widget._wl[k] = [];
 }
 // deep button lookup (the Disconnect button is nested in .spotify-actions)
 function findBtn(pred) {
@@ -223,6 +231,9 @@ function sandbox(opts) {
     getElementById(id) { return els[id] || makeEl("div"); },
     createElement(tag) { return makeEl(tag); }
   };
+  // window-level listeners (the scrub uses window mousemove/mouseup, task
+  // 110). Cleared by fresh() so a stale handler can't fire in the next test.
+  const windowListeners = {};
   const window = {
     crypto: {
       getRandomValues(arr) {
@@ -236,7 +247,15 @@ function sandbox(opts) {
           return Uint8Array.from(h);
         }
       }
-    }
+    },
+    addEventListener(t, f) { (windowListeners[t] = windowListeners[t] || []).push(f); },
+    removeEventListener(t, f) {
+      const arr = windowListeners[t];
+      if (!arr) return;
+      const i = arr.indexOf(f);
+      if (i >= 0) arr.splice(i, 1);
+    },
+    fireWindow(type, ev) { (windowListeners[type] || []).slice().forEach((f) => f(ev || {})); }
   };
   const TextEncoderStub = class {
     encode(s) { return Uint8Array.from(Buffer.from(String(s), "utf8")); }
@@ -265,8 +284,10 @@ function sandbox(opts) {
     URLSearchParamsStub, TextEncoderStub, fakeSetInterval, fakeClearInterval,
     fakeSetTimeout, fakeClearTimeout);
   if (!api) throw new Error("dev hook missing");
+  widget._wl = windowListeners; // fresh() clears the previous sandbox's listeners
   widget._storage = storage; // fresh() clears the previous sandbox's storage
   return { api, storage, document, location, history, fetchMock, timers, timeouts,
+    fireWindow: (type, ev) => { (windowListeners[type] || []).slice().forEach((f) => f(ev || {})); },
     get assigned() { return assigned; } };
 }
 
@@ -655,11 +676,13 @@ function sandbox(opts) {
     back.click();
     await ticks();
     check("controls: -5 s seek PUTs position_ms=55000 (60 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=55000"));
-    // bar click at 25% of a 300000 ms track -> 75000 ms (bar width 200, clientX 50)
+    // bar scrub at 25% of a 300000 ms track -> 75000 ms (bar width 200,
+    // press at clientX 50, release at the same point = a click-length scrub)
     const bar = np.byClass("np-prog")[0];
-    bar.click({ clientX: 50 });
+    bar.mousedown({ clientX: 50, button: 0 });
+    s.fireWindow("mouseup", {});
     await ticks();
-    check("controls: bar click PUTs /position?position_ms=75000 (25% of 5:00)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=75000"));
+    check("controls: bar press-release PUTs /position?position_ms=75000 (25% of 5:00)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=75000"));
     // clamping: actSeek(-999) must be clamped to 0, not a negative ms
     s.api.actSeek(-999);
     await ticks();
@@ -891,6 +914,45 @@ function sandbox(opts) {
     s.document._domReady();
     await ticks();
     check("refresh: no refresh token -> no proactive timer", s.timeouts.length === 0);
+  }
+
+  // ---- 24: scrubbing the timeline (task 110) - drag to seek ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track)
+      { status: 204, body: null, match: PLAYER + "/position?position_ms=225000" },                   // release seek (75%)
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER }                        // re-poll
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const bar = widget.byClass("np-box")[0].byClass("np-prog")[0];
+    const fill = bar.children[0];
+    const seekCalls = () => f.calls.filter((c) => c.url.indexOf(PLAYER + "/position?") === 0).length;
+    // press at 25% (clientX 50 of a 200px bar): the fill jumps to the pressed
+    // position, but NO seek is fired while the button is held
+    bar.mousedown({ clientX: 50, button: 0 });
+    check("scrub: press moves the fill to 25% immediately", fill.style.width === "25.00%");
+    check("scrub: no seek fires while the button is held", seekCalls() === 0);
+    // drag across to 75% (clientX 150): the fill follows the pointer, still no seek
+    s.fireWindow("mousemove", { clientX: 150 });
+    check("scrub: dragging tracks the pointer (fill now 75%)", fill.style.width === "75.00%");
+    check("scrub: still no seek while dragging", seekCalls() === 0);
+    // release: ONE seek to the release position (75% of 300000 = 225000 ms)
+    s.fireWindow("mouseup", {});
+    await ticks();
+    check("scrub: release PUTs /position?position_ms=225000 (75% of 5:00)",
+      f.calls.some((c) => c.url === PLAYER + "/position?position_ms=225000"));
+    check("scrub: exactly one seek fired (release only)", seekCalls() === 1);
+    // after release the listeners are gone: moving the mouse again does nothing
+    s.fireWindow("mousemove", { clientX: 10 });
+    s.fireWindow("mouseup", {});
+    await ticks();
+    check("scrub: pointer events are ignored after release", seekCalls() === 1);
   }
 
   // ---------------------------------------------------------------- summary

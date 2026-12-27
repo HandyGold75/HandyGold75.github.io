@@ -637,6 +637,8 @@ body.anim-close #showhide img {
 }
 .np-prog[title] { cursor: pointer; }
 .np-prog.np-disabled { cursor: default; }
+/* while the timeline is being scrubbed (task 110): the bar is grabbed */
+.np-prog.np-dragging { cursor: grabbing; }
 .np-btn {
   display: inline-flex;
   align-items: center;

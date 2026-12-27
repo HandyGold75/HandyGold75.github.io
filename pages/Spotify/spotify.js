@@ -314,15 +314,7 @@
     prog.appendChild(fill);
     if (active) {
       prog.title = "Seek";
-      prog.addEventListener("click", function (ev) {
-        // the fraction of the bar that was clicked, applied to the CURRENT
-        // item (the player state may have moved on since this render)
-        var it = playerState && playerState.item;
-        if (!it || !it.duration_ms) return;
-        var rect = prog.getBoundingClientRect();
-        if (!rect || !rect.width) return;
-        actSeek(((ev.clientX || 0) - rect.left) / rect.width * it.duration_ms);
-      });
+      wireSeekBar(prog); // a press (or hold + drag) scrubs the track (task 110)
     }
     seekRow.appendChild(prog);
     seekRow.appendChild(npBtn("SeekForward", "Seek forward 5 seconds", !active, function () {
@@ -355,6 +347,47 @@
     if (!fill || !durMs) return;
     var pct = Math.max(0, Math.min(1, (progMs || 0) / durMs));
     fill.style.width = (pct * 100).toFixed(2) + "%";
+  }
+
+  // Wire the timeline bar for scrubbing (task 110): a press seeks on release;
+  // a hold + drag tracks the pointer (local fill feedback only - no network
+  // per pixel) and commits ONE seek to the release position. The bar's rect
+  // and the track duration are captured at press time, so a mid-drag re-render
+  // can't invalidate the computation, and the drag keeps working even if a
+  // poll re-renders the bar underneath it.
+  function wireSeekBar(prog) {
+    var dragging = false, rect = null, dur = 0, lastFrac = 0;
+    function onMove(ev) {
+      if (!dragging || !rect || !rect.width || !dur) return;
+      var frac = (ev.clientX - rect.left) / rect.width;
+      lastFrac = Math.max(0, Math.min(1, frac));
+      var fill = prog.firstChild; // the .np-fill inside the bar
+      if (fill) fill.style.width = (lastFrac * 100).toFixed(2) + "%";
+    }
+    function onUp() {
+      if (!dragging) return;
+      dragging = false;
+      prog.classList.remove("np-dragging");
+      prog.title = "Seek";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      actSeek(lastFrac * dur); // the single seek: release position + re-poll
+    }
+    prog.addEventListener("mousedown", function (ev) {
+      var it = playerState && playerState.item;
+      if (!it || !it.duration_ms) return;
+      if (ev.button != null && ev.button !== 0) return; // left button only
+      if (ev.preventDefault) ev.preventDefault(); // no text select while scrubbing
+      rect = prog.getBoundingClientRect();
+      if (!rect || !rect.width) return;
+      dur = it.duration_ms;
+      dragging = true;
+      prog.classList.add("np-dragging");
+      prog.title = "";
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      onMove(ev); // reflect the pressed position immediately
+    });
   }
 
   // One poll: get the state and render it. A 204 ("Playback not available
