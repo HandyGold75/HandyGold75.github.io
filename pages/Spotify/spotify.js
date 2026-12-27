@@ -54,6 +54,7 @@
   var TOKEN_KEY = "hg75_spotify_token";       // JSON {access, refresh, expires}
   var PROFILE_KEY = "hg75_spotify_profile";   // JSON {name, avatar, product}
   var PENDING_KEY = "hg75_spotify_pkce";      // JSON {verifier, state} while authorizing
+  var POLL_KEY = "hg75_spotify_poll";         // the user's poll interval, "1".."10" (s)
 
   var api = null; // dev/test seam, assigned at the bottom (window.__spotify)
 
@@ -216,12 +217,27 @@
   }
 
   // ---- player state: display + controls (tasks 106 + 107) ----
-  // Poll GET /me/player every ~5 s (SKILL.md 4.4): renders the now-playing
-  // card. A 404 means no device is playing -> idle state, not an error.
-  var playerTimer = null;        // 5 s poll interval (setInterval id)
+  // Poll GET /me/player on a user-configurable interval (default 5 s,
+  // 1..10 s selectable, task 111): renders the now-playing card. A 404
+  // means no device is playing -> idle state, not an error.
+  var DEFAULT_POLL = 5;           // seconds, used while nothing is stored
+  var playerTimer = null;         // poll interval (setInterval id)
   var progressTimer = null;       // 1 s elapsed-time ticker while playing
   var playerState = null;         // last /me/player body (null = none known)
   var playerBox = null;           // .np-box div (re-rendered in place)
+
+  // read + clamp the stored interval: anything that is not an integer in
+  // 1..10 seconds falls back to the default
+  function loadPollInterval() {
+    var v = parseInt(storeGet(POLL_KEY), 10);
+    if (!isFinite(v) || v < 1 || v > 10) return DEFAULT_POLL;
+    return v;
+  }
+  function setPollInterval(sec) {
+    if (!isFinite(sec) || sec < 1 || sec > 10) return;
+    storeSet(POLL_KEY, String(sec));
+    if (playerTimer) startPlayer(); // re-arm the loop with the new cadence
+  }
 
   function playerArtwork(track) {
     // tracks carry the album's images; podcast episodes carry their own
@@ -378,7 +394,7 @@
   function startPlayer() {
     if (!playerBox || !loadToken()) return;
     if (playerTimer) clearInterval(playerTimer);
-    playerTimer = setInterval(fetchPlayerState, 5000);
+    playerTimer = setInterval(fetchPlayerState, loadPollInterval() * 1000);
     fetchPlayerState();
   }
 
@@ -453,6 +469,28 @@
       actVolume(playerVolume + 0.1);
     }));
     ctrl.appendChild(r2);
+
+    // poll-interval row: a fixed set of small 1..10 s options (task 111).
+    // The picker is plain HTML and never rebuilt by the progress ticker,
+    // so the user can change the cadence at any time while playing.
+    var r3 = el("div", "np-row np-settings");
+    r3.appendChild(el("span", "np-set-label", "Poll every"));
+    var sel = el("select", "np-select");
+    sel.title = "Polling interval";
+    sel.setAttribute("aria-label", "Polling interval");
+    var cur = loadPollInterval();
+    for (var i = 1; i <= 10; i++) {
+      var op = el("option", "", i + " s");
+      op.value = String(i);
+      if (i === cur) op.selected = true;
+      sel.appendChild(op);
+    }
+    sel.addEventListener("change", function () {
+      setPollInterval(parseInt(sel.value, 10) || DEFAULT_POLL);
+    });
+    r3.appendChild(sel);
+    r3.appendChild(el("span", "np-set-label", "seconds"));
+    ctrl.appendChild(r3);
 
     playerBox.appendChild(ctrl);
   }
@@ -832,8 +870,11 @@
       actVolume: actVolume,
       actShuffle: actShuffle,
       actRepeatCycle: actRepeatCycle,
-      keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY },
-      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL }
+      // poll interval: task 111 (1..10 s, user-selectable)
+      setPollInterval: setPollInterval,
+      loadPollInterval: loadPollInterval,
+      keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY },
+      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL, DEFAULT_POLL: DEFAULT_POLL }
     };
     window.__spotify = api;
   }

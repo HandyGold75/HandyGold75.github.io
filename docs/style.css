@@ -643,6 +643,21 @@ body.anim-close #showhide img {
 .np-btn.np-on img { filter: none; }
 .np-btn.np-on { background: rgba(85, 136, 255, 0.25); }
 .np-ctrls { margin-top: 14px; }
+/* poll-interval row (task 111): a muted settings line under the controls;
+   the picker is small like button.small, site-colored (blue on dark) */
+.np-settings { margin-top: 12px; gap: 4px; }
+.np-set-label { color: #88b; font-size: 80%; }
+.np-select {
+  color: #bff;
+  background: #44f;
+  border: 2px solid #222;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 75%;
+  padding: 2px 4px;
+  cursor: pointer;
+  outline: none;
+}
 
 /* ---------- small screens ---------- */
 @media (max-width: 600px) {

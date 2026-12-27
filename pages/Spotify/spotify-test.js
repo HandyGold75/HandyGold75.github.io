@@ -2,7 +2,7 @@
 // Stubs just enough DOM / browser API to load the real file (or a generated
 // copy with a fake CLIENT_ID), then drives its real logic (auth flow, code
 // exchange, token store, /me display, now-playing display (task 106),
-// media controls (task 107), refresh, disconnect) through the
+// media controls (task 107), poll interval (task 111), refresh, disconnect) through the
 // window.__spotify dev hook and the DOM the file builds.
 //
 // Run: node spotify-test.js
@@ -51,6 +51,9 @@ function makeEl(tag) {
     children: [],
     firstChild: null,
     _listeners: {},
+    // form values (the poll-interval select reads .value on change)
+    value: "",
+    selected: false,
     // the control bars read this to map a click to a fraction of the bar
     getBoundingClientRect() { return { left: 0, width: 200, top: 0, height: 8 }; },
     appendChild(c) { this.children.push(c); if (!this.firstChild) this.firstChild = c; return c; },
@@ -92,6 +95,7 @@ function makeEl(tag) {
     // ev (e.g. {clientX}) is passed through so bar-click seek/volume can be
     // tested deterministically against getBoundingClientRect() above.
     click(ev) { (this._listeners["click"] || []).forEach((f) => f(ev || {})); },
+    change(ev) { (this._listeners["change"] || []).forEach((f) => f(ev || {})); },
     text() { // recursive text content (buttons can be nested in action rows)
       let s = this.textContent || "";
       for (const c of this.children) s += c.text ? c.text() : (c.textContent || "");
@@ -106,9 +110,12 @@ function makeEl(tag) {
 }
 const widget = makeEl("div");
 const els = { "spotify-widget": widget };
-// the widget element is shared across tests: empty it before each one
+// the widget element is shared across tests: empty it before each one.
+// Poll interval (task 111) persists in localStorage; a stale value must not
+// leak between tests, so fresh() also clears the previous sandbox's storage.
 function fresh() {
   while (widget.children.length) widget.removeChild(widget.children[0]);
+  if (widget._storage) for (const k of Object.keys(widget._storage._d)) delete widget._storage._d[k];
 }
 // deep button lookup (the Disconnect button is nested in .spotify-actions)
 function findBtn(pred) {
@@ -237,9 +244,10 @@ function sandbox(opts) {
   const URLSearchParamsStub = URLSearchParams;
 
   const src = fs.readFileSync(path.join(__dirname, clientFile), "utf8");
-  // deterministic fake timers: the widget's 5 s poll + 1 s progress ticker
+  // deterministic fake timers: the widget's poll + 1 s progress ticker
   // register but never fire, so the suite stays deterministic and the node
-  // process can exit.
+  // process can exit. (Changing the poll interval re-arms the loop, which
+  // triggers ONE immediate poll - the tests queue that extra response.)
   const timers = [];
   const fakeSetInterval = (fn, ms) => { timers.push({ fn, ms, dead: false }); return timers.length; };
   const fakeClearInterval = (id) => { if (id && timers[id - 1]) timers[id - 1].dead = true; };
@@ -250,6 +258,7 @@ function sandbox(opts) {
     storage, (s) => Buffer.from(String(s), "binary").toString("base64"),
     URLSearchParamsStub, TextEncoderStub, fakeSetInterval, fakeClearInterval);
   if (!api) throw new Error("dev hook missing");
+  widget._storage = storage; // fresh() clears the previous sandbox's storage
   return { api, storage, document, location, history, fetchMock, timers,
     get assigned() { return assigned; } };
 }
@@ -750,6 +759,59 @@ function sandbox(opts) {
       nextCalls.length === 2 && nextCalls[1].opts.headers.Authorization === "Bearer AT7");
     check("control 401: no session-expiry UI (refresh succeeded)",
       !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
+  }
+
+  // ---- 21: poll interval (task 111) - selectable 1..10 s, persisted, re-arms loop ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                                      // poll 1
+      { status: 200, body: trackState({}), match: PLAYER }                                       // immediate re-poll on interval change
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    // the settings row is the 3rd row in the controls block
+    const settings = np.byClass("np-settings")[0];
+    check("poll: settings row rendered (label + select + label)", !!settings && settings.children.length === 3);
+    const sel = settings && settings.children[1];
+    check("poll: select is a real <select> element", !!sel && sel.tagName === "select");
+    // one option per second 1..10, default 5 s preselected
+    check("poll: 10 options, 1 s .. 10 s", sel && sel.children.length === 10 &&
+      sel.children.map((o) => o.value).join(",") === "1,2,3,4,5,6,7,8,9,10");
+    const defaultOpt = sel && sel.children[4]; // value 5
+    check("poll: default 5 s preselected", !!defaultOpt && defaultOpt.selected === true);
+    // the first poll timer runs at the default 5000 ms
+    const pollTimers = s.timers.filter((t) => !t.dead && t.ms === 5000);
+    check("poll: loop initially armed at 5000 ms", pollTimers.length === 1);
+    // user picks 2 s -> stored + the loop re-armed at 2000 ms (old timer cleared)
+    sel.value = "2";
+    sel.change();
+    check("poll: 2 stored in localStorage", s.storage.getItem("hg75_spotify_poll") === "2");
+    const newTimers = s.timers.filter((t) => !t.dead && t.ms === 2000);
+    const oldTimers = s.timers.filter((t) => !t.dead && t.ms === 5000);
+    check("poll: loop re-armed at 2000 ms after change", newTimers.length === 1 && oldTimers.length === 0);
+    // next load reads the stored value: a fresh sandbox must poll at 2 s, not 5
+    const f2 = makeFetch();
+    f2.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER }                                       // poll 1
+    );
+    const s2 = sandbox({ fetchMock: f2, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s2.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s2.storage.setItem("hg75_spotify_poll", "2");
+    s2.document._domReady();
+    await ticks();
+    check("poll: stored 2 s survives reload (loop at 2000 ms)", s2.timers.some((t) => !t.dead && t.ms === 2000));
+    // corrupt/invalid stored values fall back to the default 5 s
+    s2.storage.setItem("hg75_spotify_poll", "99");
+    check("poll: out-of-range stored value clamps back to default 5 s", s2.api.loadPollInterval() === 5);
+    s2.storage.setItem("hg75_spotify_poll", "not-a-number");
+    check("poll: garbage stored value falls back to default 5 s", s2.api.loadPollInterval() === 5);
   }
 
   // ---------------------------------------------------------------- summary
