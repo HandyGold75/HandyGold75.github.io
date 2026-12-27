@@ -728,11 +728,24 @@ function sandbox(opts) {
     const np = widget.byClass("np-box")[0];
     const buttons = [];
     (function walk(n) { for (const c of n.children) { if (c.type === "button") buttons.push(c); walk(c); } })(np);
-    check("idle: control buttons rendered with the transport set", buttons.length === 7 &&
-      findCtrlBtn("Play") && findCtrlBtn("Next track") && findCtrlBtn("Volume down"));
-    check("idle: all control buttons disabled (no active device)", buttons.length === 7 && buttons.every((b) => b.disabled));
-    // a 204 poll = nothing playing: no card, idle line
-    check("idle: 'Nothing playing' line, no now-playing card", !!np.byClass("np-idle")[0] && !np.byClass("np-title")[0]);
+    check("idle: control buttons rendered with the full set (seek + transport + volume)", buttons.length === 9 &&
+      findCtrlBtn("Play") && findCtrlBtn("Next track") && findCtrlBtn("Volume down") &&
+      findCtrlBtn("Seek back 5 seconds") && findCtrlBtn("Seek forward 5 seconds"));
+    check("idle: all control buttons disabled (no active device)", buttons.length === 9 && buttons.every((b) => b.disabled));
+    // a 204 poll = nothing playing: no card, idle box
+    check("idle: 'Nothing playing' box, no now-playing card", !!np.byClass("np-idle")[0] && !np.byClass("np-title")[0]);
+    // the idle state is a box element (div) like .np-card, so its CSS can
+    // carry the card's exact dimensions and the controls never shift (task 112)
+    const idle = np.byClass("np-idle")[0];
+    check("idle: rendered as a box element (div) like the now-playing card", !!idle && idle.tagName === "div");
+    // the seek row + times row stay rendered while idle, so nothing below the
+    // box moves: an empty dimmed bar and 0:00 / 0:00 labels
+    const idleBars = np.byClass("np-prog");
+    check("idle: seek + volume bars still rendered (seek bar dimmed/inert)",
+      idleBars.length === 2 && idleBars[0].className.indexOf("np-disabled") >= 0);
+    const idleTimes = np.byClass("np-time");
+    check("idle: times row rendered as 0:00 / 0:00", idleTimes.length === 2 &&
+      idleTimes[0].textContent === "0:00" && idleTimes[1].textContent === "0:00");
   }
 
   // ---- 20: control PUT 401 -> refresh once -> retry (shares the /me 401 path) ----

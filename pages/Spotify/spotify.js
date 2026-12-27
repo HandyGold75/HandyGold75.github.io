@@ -270,38 +270,44 @@
     var progMs = (state && typeof state.progress_ms === "number") ? state.progress_ms : 0;
     // an active device means the controls can be used (a 204 poll = none)
     var active = !!(state && state.device && state.device.is_active);
-    if (!t || !t.name) {
-      // nothing playing (204/404 / no item): a quiet idle state, not an error
-      playerBox.appendChild(el("p", "np-idle", "Nothing playing" +
-        (state && state.device && state.device.name ? " on " + state.device.name : "")));
-      buildControls(state, active);
-      return;
-    }
-    var card = el("div", "np-card");
-    var art = el("div", "np-art");
-    var url = pickImage(playerArtwork(t));
-    if (url) {
-      var img = document.createElement("img");
-      img.src = url;
-      img.alt = (t.album && t.album.name ? t.album.name : t.name) + " artwork";
-      img.className = "np-artwork";
-      art.appendChild(img);
-    }
-    card.appendChild(art);
-    var info = el("div", "np-info");
-    var artists = (t.artists || []).map(function (a) { return a.name; }).join(", ");
-    info.appendChild(el("p", "np-title", t.name));
-    if (artists) info.appendChild(el("p", "np-artist", artists));
-    if (t.album && t.album.name) info.appendChild(el("p", "np-album", t.album.name));
-    card.appendChild(info);
-    playerBox.appendChild(card);
+    var idle = !t || !t.name;
 
-    // timeline: [-5 s] [click the bar to seek] [+5 s]
+    // Top box: the now-playing card, or the idle box. Both states render the
+    // SAME full set of rows (box, seek row, times row, controls) and the idle
+    // box is sized exactly like the card (task 112), so the buttons never
+    // move when the state changes.
+    if (idle) {
+      // nothing playing (204/404 / no item): a quiet idle state, not an error
+      playerBox.appendChild(el("div", "np-idle", "Nothing playing" +
+        (state && state.device && state.device.name ? " on " + state.device.name : "")));
+    } else {
+      var card = el("div", "np-card");
+      var art = el("div", "np-art");
+      var url = pickImage(playerArtwork(t));
+      if (url) {
+        var img = document.createElement("img");
+        img.src = url;
+        img.alt = (t.album && t.album.name ? t.album.name : t.name) + " artwork";
+        img.className = "np-artwork";
+        art.appendChild(img);
+      }
+      card.appendChild(art);
+      var info = el("div", "np-info");
+      var artists = (t.artists || []).map(function (a) { return a.name; }).join(", ");
+      info.appendChild(el("p", "np-title", t.name));
+      if (artists) info.appendChild(el("p", "np-artist", artists));
+      if (t.album && t.album.name) info.appendChild(el("p", "np-album", t.album.name));
+      card.appendChild(info);
+      playerBox.appendChild(card);
+    }
+
+    // timeline row: [-5 s] [bar] [+5 s]. Always rendered (an empty, dimmed
+    // bar while idle, no seek handler - same as the volume bar when idle).
     var seekRow = el("div", "np-seekrow");
     seekRow.appendChild(npBtn("SeekBackward", "Seek back 5 seconds", !active, function () {
       actSeekOffset(-5000);
     }));
-    var prog = el("div", "np-prog");
+    var prog = el("div", "np-prog" + (active ? "" : " np-disabled"));
     var fill = el("div", "np-fill");
     prog.appendChild(fill);
     if (active) {
@@ -321,11 +327,12 @@
       actSeekOffset(5000);
     }));
     playerBox.appendChild(seekRow);
+    // times row: always rendered (0:00 / 0:00 while idle)
     var times = el("div", "np-times");
-    times.appendChild(el("span", "np-time", fmtTime(progMs)));
-    times.appendChild(el("span", "np-time", fmtTime(t.duration_ms || 0)));
+    times.appendChild(el("span", "np-time", fmtTime(idle ? 0 : progMs)));
+    times.appendChild(el("span", "np-time", fmtTime(idle ? 0 : (t.duration_ms || 0))));
     playerBox.appendChild(times);
-    setBar(fill, progMs, t.duration_ms);
+    if (!idle) setBar(fill, progMs, t.duration_ms);
     buildControls(state, active);
     if (state.is_playing) {
       // ticker: advance the elapsed label once per second while playing, so
