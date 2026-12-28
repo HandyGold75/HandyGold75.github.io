@@ -644,17 +644,17 @@ function sandbox(opts) {
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track, at 60 s)
-      { status: 204, body: null, match: PLAYER + "/next" },                                          // PUT /next
+      { status: 204, body: null, match: PLAYER + "/next" },                                          // POST /next (Feb 2026 API change)
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/previous" },                                       // PUT /previous
+      { status: 204, body: null, match: PLAYER + "/previous" },                                       // POST /previous
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=65000" },                     // +5 s seek
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=65000" },                         // +5 s seek
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=55000" },                     // -5 s seek
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=55000" },                         // -5 s seek
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=75000" },                     // bar-click seek (25%)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=75000" },                         // bar-click seek (25%)
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=0" },                         // clamped actSeek(-999)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=0" },                             // clamped actSeek(-999)
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER }                        // re-poll
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
@@ -664,29 +664,31 @@ function sandbox(opts) {
     const np = widget.byClass("np-box")[0];
     findCtrlBtn("Next track").click();
     await ticks();
-    check("controls: next PUTs /next", f.calls.some((c) => c.url === PLAYER + "/next" && c.opts.method === "PUT"));
+    // February 2026 Web API: skip next/previous is POST (PUT 405s)
+    check("controls: next POSTs /next", f.calls.some((c) => c.url === PLAYER + "/next" && c.opts.method === "POST"));
     findCtrlBtn("Previous track").click();
     await ticks();
-    check("controls: prev PUTs /previous", f.calls.some((c) => c.url === PLAYER + "/previous" && c.opts.method === "PUT"));
+    check("controls: prev POSTs /previous", f.calls.some((c) => c.url === PLAYER + "/previous" && c.opts.method === "POST"));
     findCtrlBtn("Seek forward 5 seconds").click();
     await ticks();
-    const fwd = f.calls.find((c) => c.url.indexOf(PLAYER + "/position?position_ms=") === 0 && c.url.indexOf("65000") >= 0);
-    check("controls: +5 s seek PUTs /position?position_ms=65000 (60 s + 5 s)", !!fwd);
+    // February 2026 Web API: seek moved from /position to /seek (same param)
+    const fwd = f.calls.find((c) => c.url.indexOf(PLAYER + "/seek?position_ms=") === 0 && c.url.indexOf("65000") >= 0);
+    check("controls: +5 s seek PUTs /seek?position_ms=65000 (60 s + 5 s)", !!fwd);
     const back = findCtrlBtn("Seek back 5 seconds");
     back.click();
     await ticks();
-    check("controls: -5 s seek PUTs position_ms=55000 (60 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=55000"));
+    check("controls: -5 s seek PUTs position_ms=55000 (60 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=55000"));
     // bar scrub at 25% of a 300000 ms track -> 75000 ms (bar width 200,
     // press at clientX 50, release at the same point = a click-length scrub)
     const bar = np.byClass("np-prog")[0];
     bar.mousedown({ clientX: 50, button: 0 });
     s.fireWindow("mouseup", {});
     await ticks();
-    check("controls: bar press-release PUTs /position?position_ms=75000 (25% of 5:00)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=75000"));
+    check("controls: bar press-release PUTs /seek?position_ms=75000 (25% of 5:00)", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=75000"));
     // clamping: actSeek(-999) must be clamped to 0, not a negative ms
     s.api.actSeek(-999);
     await ticks();
-    check("controls: actSeek clamps to [0, duration]", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=0"));
+    check("controls: actSeek clamps to [0, duration]", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=0"));
   }
 
   // ---- 18: volume (bar + steps), shuffle + repeat cycle ----
@@ -794,9 +796,9 @@ function sandbox(opts) {
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({}), match: PLAYER },                                       // poll 1
-      { status: 401, body: {}, match: PLAYER + "/next" },                                         // PUT /next: stale token
+      { status: 401, body: {}, match: PLAYER + "/next" },                                         // POST /next: stale token
       { status: 200, body: { access_token: "AT7", refresh_token: "RT7", expires_in: 3600 }, match: TOKEN },  // refresh
-      { status: 204, body: null, match: PLAYER + "/next" },                                       // PUT /next retry (new token)
+      { status: 204, body: null, match: PLAYER + "/next" },                                       // POST /next retry (new token)
       { status: 200, body: trackState({}), match: PLAYER }                                        // re-poll after control
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
@@ -932,7 +934,7 @@ function sandbox(opts) {
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track)
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=225000" },                   // release seek (75%)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=225000" },                    // release seek (75%)
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER }                        // re-poll
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
@@ -941,7 +943,7 @@ function sandbox(opts) {
     await ticks();
     const bar = widget.byClass("np-box")[0].byClass("np-prog")[0];
     const fill = bar.children[0];
-    const seekCalls = () => f.calls.filter((c) => c.url.indexOf(PLAYER + "/position?") === 0).length;
+    const seekCalls = () => f.calls.filter((c) => c.url.indexOf(PLAYER + "/seek?") === 0).length;
     // press at 25% (clientX 50 of a 200px bar): the fill jumps to the pressed
     // position, but NO seek is fired while the button is held
     bar.mousedown({ clientX: 50, button: 0 });
@@ -954,8 +956,8 @@ function sandbox(opts) {
     // release: ONE seek to the release position (75% of 300000 = 225000 ms)
     s.fireWindow("mouseup", {});
     await ticks();
-    check("scrub: release PUTs /position?position_ms=225000 (75% of 5:00)",
-      f.calls.some((c) => c.url === PLAYER + "/position?position_ms=225000"));
+    check("scrub: release PUTs /seek?position_ms=225000 (75% of 5:00)",
+      f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=225000"));
     check("scrub: exactly one seek fired (release only)", seekCalls() === 1);
     // after release the listeners are gone: moving the mouse again does nothing
     s.fireWindow("mousemove", { clientX: 10 });

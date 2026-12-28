@@ -571,27 +571,32 @@
   }
 
   // one control call; a 401 refreshes once and retries (same rule as the
-  // reads), a dead refresh token carries e.dead
-  function playerPut(path, params) {
+  // reads), a dead refresh token carries e.dead. method: PUT for the state
+  // setters (play/pause/volume/shuffle/repeat/seek), POST for next/previous.
+  function playerCmd(method, path, params) {
     var q = "";
     for (var k in (params || {})) {
       if (!params.hasOwnProperty(k)) continue;
       q += (q ? "&" : "") + encodeURIComponent(k) + "=" + encodeURIComponent(params[k]);
     }
-    return authedFetch(PLAYER_URL + path + (q ? "?" + q : ""), { method: "PUT" }, true);
+    return authedFetch(PLAYER_URL + path + (q ? "?" + q : ""), { method: method }, true);
   }
 
   // toggle on the freshest known state, then re-poll to pick up the new icon
   function actPlayPause() {
     var playing = !!(playerState && playerState.is_playing);
-    return playerPut(playing ? "/pause" : "/play", {}).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", playing ? "/pause" : "/play", {}).then(fetchPlayerState).catch(onPlayerError);
   }
-  function actNext() { return playerPut("/next").then(fetchPlayerState).catch(onPlayerError); }
-  function actPrev() { return playerPut("/previous").then(fetchPlayerState).catch(onPlayerError); }
+  // February 2026 Web API change: skip to next/previous moved from PUT to
+  // POST (PUT now 405s).
+  function actNext() { return playerCmd("POST", "/next").then(fetchPlayerState).catch(onPlayerError); }
+  function actPrev() { return playerCmd("POST", "/previous").then(fetchPlayerState).catch(onPlayerError); }
   function actSeek(ms) {
     var it = playerState && playerState.item;
     if (it && it.duration_ms) ms = Math.max(0, Math.min(ms, it.duration_ms));
-    return playerPut("/position", { position_ms: Math.round(ms) }).then(fetchPlayerState).catch(onPlayerError);
+    // February 2026 Web API change: the seek endpoint was renamed from
+    // /position to /seek (same position_ms query param; /position now 404s).
+    return playerCmd("PUT", "/seek", { position_ms: Math.round(ms) }).then(fetchPlayerState).catch(onPlayerError);
   }
   function actSeekOffset(deltaMs) {
     var cur = playerState && typeof playerState.progress_ms === "number" ? playerState.progress_ms : 0;
@@ -600,16 +605,16 @@
   function actVolume(v01) {
     var v = Math.max(0, Math.min(1, v01));
     playerVolume = v; // the bar reflects the last value we asked for
-    return playerPut("/volume", { volume_percent: Math.round(v * 100) }).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", "/volume", { volume_percent: Math.round(v * 100) }).then(fetchPlayerState).catch(onPlayerError);
   }
   function actShuffle(on) {
-    return playerPut("/shuffle", { state: !!on }).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", "/shuffle", { state: !!on }).then(fetchPlayerState).catch(onPlayerError);
   }
   // repeat cycles off -> context -> track -> off (the API's three states)
   function actRepeatCycle() {
     var mode = (playerState && playerState.repeat_state) || "off";
     var next = mode === "off" ? "context" : (mode === "context" ? "track" : "off");
-    return playerPut("/repeat", { state: next }).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", "/repeat", { state: next }).then(fetchPlayerState).catch(onPlayerError);
   }
 
   // single-flight refresh: a /me 401 and a /me/player 401 can land at the
@@ -936,7 +941,7 @@
       stopPlayer: stopPlayer,
       playerArtwork: playerArtwork,
       fmtTime: fmtTime,
-      playerPut: playerPut,
+      playerCmd: playerCmd,
       actPlayPause: actPlayPause,
       actNext: actNext,
       actPrev: actPrev,
