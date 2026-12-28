@@ -567,7 +567,7 @@ body.anim-close #showhide img {
   white-space: nowrap;
 }
 .np-artist {
-  color: #bff;
+  color: #55f; /* site text blue (was #bff, a cyan that read out of scheme, task 113) */
   margin: 3px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
