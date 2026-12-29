@@ -148,9 +148,13 @@ function findCtrlBtn(title) { return findBtn((c) => c.title === title); }
 function makeFetch() {
   const calls = [];
   let queue = [];
+  const held = []; // "held" responses: resolved only when heldRelease() is called,
+  // to simulate an in-flight request (the window in which queued presses land)
   return {
     calls,
     queue,
+    heldCount: () => held.length,
+    heldRelease: () => { held.splice(0).forEach((release) => release()); },
     fn: (url, opts) => {
       const u = String(url);
       calls.push({ url: u, opts: opts || {}, body: opts && opts.body });
@@ -160,11 +164,13 @@ function makeFetch() {
       }
       if (idx < 0) return Promise.reject(new Error("no mock response queued for " + u));
       const next = queue.splice(idx, 1)[0];
-      return Promise.resolve({
+      const res = {
         status: next.status,
         ok: next.status >= 200 && next.status < 300,
         json: () => Promise.resolve(next.body)
-      });
+      };
+      if (next.held) return new Promise((resolve) => held.push(() => resolve(res)));
+      return Promise.resolve(res);
     }
   };
 }
@@ -964,6 +970,52 @@ function sandbox(opts) {
     s.fireWindow("mouseup", {});
     await ticks();
     check("scrub: pointer events are ignored after release", seekCalls() === 1);
+  }
+
+  // ---- 25: +/-5 s queue (task 114) - repeated presses all apply, cap 5 ----
+  // Without the queue, rapid presses all read the SAME stale progress_ms and
+  // target the same absolute position (only the first is audible). The queue
+  // applies EVERY press: the first fires immediately, the rest wait while that
+  // seek is in flight, and once it resolves the queued presses are batched
+  // into ONE more seek. At most seekQueueMax (5) presses wait in the queue,
+  // so a 7th rapid press is dropped (6 of 7 apply = 65000, then one 90000).
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track)
+      { status: 204, body: null, held: true, match: PLAYER + "/seek?position_ms=65000" },             // press 1 (+5 s), HELD = in flight
+      { status: 200, body: trackState({ progress_ms: 65000 }), match: PLAYER },                        // re-poll (reflects only the 1st seek)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=90000" },                          // batch of the 5 queued presses (+25 s)
+      { status: 200, body: trackState({ progress_ms: 90000 }), match: PLAYER },                        // re-poll (90 s)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=85000" },                          // single back press (-5 s)
+      { status: 200, body: trackState({ progress_ms: 85000 }), match: PLAYER }                         // re-poll (85 s)
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT11", refresh: "RT11", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const fwd = findCtrlBtn("Seek forward 5 seconds");
+    const fwdCalls = () => f.calls.filter((c) => c.url.indexOf(PLAYER + "/seek?position_ms=") === 0);
+    // 7 rapid presses: press 1 fires (held), presses 2-6 fill the queue (cap 5), press 7 dropped
+    fwd.click(); fwd.click(); fwd.click(); fwd.click(); fwd.click(); fwd.click(); fwd.click();
+    // nothing has resolved yet: 1 seek in flight (held), 5 waiting in the queue (at cap)
+    check("queue: 7 presses -> 1st seek in flight (held), 5 waiting", fwdCalls().length === 1 && f.heldCount() === 1);
+    check("queue: queue capped at 5 pending", s.api.seekQueue.length === 5);
+    // the in-flight seek resolves -> re-poll -> the 5 queued presses batch out
+    f.heldRelease();
+    await ticks();
+    check("queue: 6 of 7 presses applied (65000, then batched 90000 = 60 s + 30 s)",
+      fwdCalls().map((c) => c.url).join(",") ===
+      (PLAYER + "/seek?position_ms=65000") + "," + (PLAYER + "/seek?position_ms=90000"));
+    check("queue: 7th press dropped (capped, no 95000)", !f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=95000"));
+    check("queue: queue drains to empty", s.api.seekQueue.length === 0);
+    // a single press on the backward button still works (one -5 s seek)
+    findCtrlBtn("Seek back 5 seconds").click();
+    await ticks();
+    check("queue: single back press -> /seek?position_ms=85000 (90 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=85000"));
+    check("queue: single press still drains to empty", s.api.seekQueue.length === 0);
   }
 
   // ---------------------------------------------------------------- summary

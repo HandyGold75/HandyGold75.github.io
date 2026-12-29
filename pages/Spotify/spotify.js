@@ -394,8 +394,11 @@
   // or active" - the API's no-device answer; 404 treated the same, as some
   // older responses used it) renders the idle state; the interval keeps
   // running so playback is picked up automatically when a device plays.
+  // Returns the re-poll promise so a control call's .then(fetchPlayerState)
+  // waits for the state to refresh before it resolves (e.g. the +/-5 s queue
+  // re-flush reads a FRESH progress_ms for the next batch, not a stale one).
   function fetchPlayerState() {
-    authedFetch(PLAYER_URL, {}, true).then(function (res) {
+    return authedFetch(PLAYER_URL, {}, true).then(function (res) {
       if (res.status === 204 || res.status === 404) {
         renderPlayer({});
         return null;
@@ -598,9 +601,35 @@
     // /position to /seek (same position_ms query param; /position now 404s).
     return playerCmd("PUT", "/seek", { position_ms: Math.round(ms) }).then(fetchPlayerState).catch(onPlayerError);
   }
-  function actSeekOffset(deltaMs) {
+  // +/-5 s as a queue (task 114): each press is one +5 s / -5 s. Without a
+  // queue, rapid presses all read the SAME stale progress_ms and target the
+  // same absolute position, so only the first one is audible. Instead each
+  // press adds its delta to seekQueue, and a SINGLE seek is in flight at a
+  // time: the first press fires immediately, the next presses wait in the
+  // queue, and when the in-flight seek's re-poll refreshes the state the
+  // queued presses are batched into ONE more seek (current + sum). Cap: at
+  // most seekQueueMax pending presses (5), so a burst of >=6 presses moves at
+  // most 5 * 5 s = 25 s (a press dropped to keep the cap is a no-op).
+  var seekQueue = [];
+  var seekQueueMax = 5;
+  var seekInFlight = false;
+  function flushSeekQueue() {
+    if (seekQueue.length === 0) return Promise.resolve();
+    if (seekInFlight) return Promise.resolve(); // this seek will batch them on completion
+    seekInFlight = true;
+    var total = 0;
+    for (var i = 0; i < seekQueue.length; i++) total += seekQueue[i];
+    seekQueue.length = 0;
     var cur = playerState && typeof playerState.progress_ms === "number" ? playerState.progress_ms : 0;
-    return actSeek(cur + deltaMs);
+    return actSeek(cur + total).then(function () {
+      seekInFlight = false;
+      // any presses that landed while the request was in flight -> next batch
+      if (seekQueue.length > 0) return flushSeekQueue();
+    });
+  }
+  function actSeekOffset(deltaMs) {
+    if (seekQueue.length < seekQueueMax) seekQueue.push(deltaMs); // at the cap, drop
+    return flushSeekQueue();
   }
   function actVolume(v01) {
     var v = Math.max(0, Math.min(1, v01));
@@ -947,6 +976,8 @@
       actPrev: actPrev,
       actSeek: actSeek,
       actSeekOffset: actSeekOffset,
+      seekQueue: seekQueue,
+      seekQueueMax: seekQueueMax,
       actVolume: actVolume,
       actShuffle: actShuffle,
       actRepeatCycle: actRepeatCycle,
