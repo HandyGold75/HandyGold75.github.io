@@ -54,6 +54,7 @@
   var TOKEN_KEY = "hg75_spotify_token";       // JSON {access, refresh, expires}
   var PROFILE_KEY = "hg75_spotify_profile";   // JSON {name, avatar, product}
   var PENDING_KEY = "hg75_spotify_pkce";      // JSON {verifier, state} while authorizing
+  var POLL_KEY = "hg75_spotify_poll";         // the user's poll interval, "1".."10" (s)
 
   var api = null; // dev/test seam, assigned at the bottom (window.__spotify)
 
@@ -216,12 +217,29 @@
   }
 
   // ---- player state: display + controls (tasks 106 + 107) ----
-  // Poll GET /me/player every ~5 s (SKILL.md 4.4): renders the now-playing
-  // card. A 404 means no device is playing -> idle state, not an error.
-  var playerTimer = null;        // 5 s poll interval (setInterval id)
+  // Poll GET /me/player on a user-configurable interval (default 5 s,
+  // 1..10 s selectable, task 111): renders the now-playing card. A 404
+  // means no device is playing -> idle state, not an error.
+  var DEFAULT_POLL = 5;           // seconds, used while nothing is stored
+  var playerTimer = null;         // poll interval (setInterval id)
   var progressTimer = null;       // 1 s elapsed-time ticker while playing
   var playerState = null;         // last /me/player body (null = none known)
   var playerBox = null;           // .np-box div (re-rendered in place)
+  var refreshTimer = null;        // one-shot proactive token refresh (task 108)
+  var REFRESH_MARGIN_MS = 10 * 60 * 1000; // refresh this long BEFORE expiry
+
+  // read + clamp the stored interval: anything that is not an integer in
+  // 1..10 seconds falls back to the default
+  function loadPollInterval() {
+    var v = parseInt(storeGet(POLL_KEY), 10);
+    if (!isFinite(v) || v < 1 || v > 10) return DEFAULT_POLL;
+    return v;
+  }
+  function setPollInterval(sec) {
+    if (!isFinite(sec) || sec < 1 || sec > 10) return;
+    storeSet(POLL_KEY, String(sec));
+    if (playerTimer) startPlayer(); // re-arm the loop with the new cadence
+  }
 
   function playerArtwork(track) {
     // tracks carry the album's images; podcast episodes carry their own
@@ -254,62 +272,61 @@
     var progMs = (state && typeof state.progress_ms === "number") ? state.progress_ms : 0;
     // an active device means the controls can be used (a 204 poll = none)
     var active = !!(state && state.device && state.device.is_active);
-    if (!t || !t.name) {
-      // nothing playing (204/404 / no item): a quiet idle state, not an error
-      playerBox.appendChild(el("p", "np-idle", "Nothing playing" +
-        (state && state.device && state.device.name ? " on " + state.device.name : "")));
-      buildControls(state, active);
-      return;
-    }
-    var card = el("div", "np-card");
-    var art = el("div", "np-art");
-    var url = pickImage(playerArtwork(t));
-    if (url) {
-      var img = document.createElement("img");
-      img.src = url;
-      img.alt = (t.album && t.album.name ? t.album.name : t.name) + " artwork";
-      img.className = "np-artwork";
-      art.appendChild(img);
-    }
-    card.appendChild(art);
-    var info = el("div", "np-info");
-    var artists = (t.artists || []).map(function (a) { return a.name; }).join(", ");
-    info.appendChild(el("p", "np-title", t.name));
-    if (artists) info.appendChild(el("p", "np-artist", artists));
-    if (t.album && t.album.name) info.appendChild(el("p", "np-album", t.album.name));
-    card.appendChild(info);
-    playerBox.appendChild(card);
+    var idle = !t || !t.name;
 
-    // timeline: [-5 s] [click the bar to seek] [+5 s]
+    // Top box: the now-playing card, or the idle box. Both states render the
+    // SAME full set of rows (box, seek row, times row, controls) and the idle
+    // box is sized exactly like the card (task 112), so the buttons never
+    // move when the state changes.
+    if (idle) {
+      // nothing playing (204/404 / no item): a quiet idle state, not an error
+      playerBox.appendChild(el("div", "np-idle", "Nothing playing" +
+        (state && state.device && state.device.name ? " on " + state.device.name : "")));
+    } else {
+      var card = el("div", "np-card");
+      var art = el("div", "np-art");
+      var url = pickImage(playerArtwork(t));
+      if (url) {
+        var img = document.createElement("img");
+        img.src = url;
+        img.alt = (t.album && t.album.name ? t.album.name : t.name) + " artwork";
+        img.className = "np-artwork";
+        art.appendChild(img);
+      }
+      card.appendChild(art);
+      var info = el("div", "np-info");
+      var artists = (t.artists || []).map(function (a) { return a.name; }).join(", ");
+      info.appendChild(el("p", "np-title", t.name));
+      if (artists) info.appendChild(el("p", "np-artist", artists));
+      if (t.album && t.album.name) info.appendChild(el("p", "np-album", t.album.name));
+      card.appendChild(info);
+      playerBox.appendChild(card);
+    }
+
+    // timeline row: [-5 s] [bar] [+5 s]. Always rendered (an empty, dimmed
+    // bar while idle, no seek handler - same as the volume bar when idle).
     var seekRow = el("div", "np-seekrow");
     seekRow.appendChild(npBtn("SeekBackward", "Seek back 5 seconds", !active, function () {
       actSeekOffset(-5000);
     }));
-    var prog = el("div", "np-prog");
+    var prog = el("div", "np-prog" + (active ? "" : " np-disabled"));
     var fill = el("div", "np-fill");
     prog.appendChild(fill);
     if (active) {
       prog.title = "Seek";
-      prog.addEventListener("click", function (ev) {
-        // the fraction of the bar that was clicked, applied to the CURRENT
-        // item (the player state may have moved on since this render)
-        var it = playerState && playerState.item;
-        if (!it || !it.duration_ms) return;
-        var rect = prog.getBoundingClientRect();
-        if (!rect || !rect.width) return;
-        actSeek(((ev.clientX || 0) - rect.left) / rect.width * it.duration_ms);
-      });
+      wireSeekBar(prog); // a press (or hold + drag) scrubs the track (task 110)
     }
     seekRow.appendChild(prog);
     seekRow.appendChild(npBtn("SeekForward", "Seek forward 5 seconds", !active, function () {
       actSeekOffset(5000);
     }));
     playerBox.appendChild(seekRow);
+    // times row: always rendered (0:00 / 0:00 while idle)
     var times = el("div", "np-times");
-    times.appendChild(el("span", "np-time", fmtTime(progMs)));
-    times.appendChild(el("span", "np-time", fmtTime(t.duration_ms || 0)));
+    times.appendChild(el("span", "np-time", fmtTime(idle ? 0 : progMs)));
+    times.appendChild(el("span", "np-time", fmtTime(idle ? 0 : (t.duration_ms || 0))));
     playerBox.appendChild(times);
-    setBar(fill, progMs, t.duration_ms);
+    if (!idle) setBar(fill, progMs, t.duration_ms);
     buildControls(state, active);
     if (state.is_playing) {
       // ticker: advance the elapsed label once per second while playing, so
@@ -330,6 +347,47 @@
     if (!fill || !durMs) return;
     var pct = Math.max(0, Math.min(1, (progMs || 0) / durMs));
     fill.style.width = (pct * 100).toFixed(2) + "%";
+  }
+
+  // Wire the timeline bar for scrubbing (task 110): a press seeks on release;
+  // a hold + drag tracks the pointer (local fill feedback only - no network
+  // per pixel) and commits ONE seek to the release position. The bar's rect
+  // and the track duration are captured at press time, so a mid-drag re-render
+  // can't invalidate the computation, and the drag keeps working even if a
+  // poll re-renders the bar underneath it.
+  function wireSeekBar(prog) {
+    var dragging = false, rect = null, dur = 0, lastFrac = 0;
+    function onMove(ev) {
+      if (!dragging || !rect || !rect.width || !dur) return;
+      var frac = (ev.clientX - rect.left) / rect.width;
+      lastFrac = Math.max(0, Math.min(1, frac));
+      var fill = prog.firstChild; // the .np-fill inside the bar
+      if (fill) fill.style.width = (lastFrac * 100).toFixed(2) + "%";
+    }
+    function onUp() {
+      if (!dragging) return;
+      dragging = false;
+      prog.classList.remove("np-dragging");
+      prog.title = "Seek";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      actSeek(lastFrac * dur); // the single seek: release position + re-poll
+    }
+    prog.addEventListener("mousedown", function (ev) {
+      var it = playerState && playerState.item;
+      if (!it || !it.duration_ms) return;
+      if (ev.button != null && ev.button !== 0) return; // left button only
+      if (ev.preventDefault) ev.preventDefault(); // no text select while scrubbing
+      rect = prog.getBoundingClientRect();
+      if (!rect || !rect.width) return;
+      dur = it.duration_ms;
+      dragging = true;
+      prog.classList.add("np-dragging");
+      prog.title = "";
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      onMove(ev); // reflect the pressed position immediately
+    });
   }
 
   // One poll: get the state and render it. A 204 ("Playback not available
@@ -378,8 +436,31 @@
   function startPlayer() {
     if (!playerBox || !loadToken()) return;
     if (playerTimer) clearInterval(playerTimer);
-    playerTimer = setInterval(fetchPlayerState, 5000);
+    playerTimer = setInterval(fetchPlayerState, loadPollInterval() * 1000);
     fetchPlayerState();
+    scheduleRefresh(); // proactively renew the token before it dies (task 108)
+  }
+
+  // Proactively refresh the access token while the tab is open (task 108), so
+  // it never lapses into "Connect again". It is a one-shot set for the moment
+  // the stored token expires (minus a 10 min margin); it fires at most once
+  // per expiry. refreshOnce() is single-flight, so this never double-refreshes
+  // against the reactive 401 path. On failure nothing is cleared - the poll /
+  // control 401 retry (refreshOnce there) is the fallback, and a genuinely
+  // dead refresh token is what finally shows "Connect again".
+  function scheduleRefresh() {
+    if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
+    var t = loadToken();
+    if (!t || !t.refresh || !isFinite(t.expires)) return;
+    var delay = (t.expires - REFRESH_MARGIN_MS) - Date.now();
+    if (delay < 1000) return; // already inside the margin: let the 401 path do it
+    refreshTimer = setTimeout(function () {
+      refreshTimer = null;
+      // the profile cache is kept: it belongs to the account, not the token
+      refreshOnce().catch(function () {
+        // silent here - the 401 retry handles the real decision
+      });
+    }, delay);
   }
 
   // ---- media controls (task 107) ----
@@ -428,6 +509,16 @@
     r1.appendChild(npBtn("Next", "Next track", !active, actNext));
     var rp = npBtn("Repeat", "Repeat: " + repeatMode, !active, actRepeatCycle);
     if (repeatMode !== "off") rp.className += " np-on";
+    // repeat-one (track) vs repeat-all (context): the API has three states
+    // (off/context/track) but only one icon, so repeat-one gets a small "1"
+    // badge (like the reference player) - the two on-states must look
+    // different or the cycle is not visible (task 109).
+    if (repeatMode === "track") {
+      var b = document.createElement("span");
+      b.className = "np-repeat-one";
+      b.textContent = "1";
+      rp.appendChild(b);
+    }
     r1.appendChild(rp);
     ctrl.appendChild(r1);
 
@@ -454,31 +545,58 @@
     }));
     ctrl.appendChild(r2);
 
+    // poll-interval row: a fixed set of small 1..10 s options (task 111).
+    // The picker is plain HTML and never rebuilt by the progress ticker,
+    // so the user can change the cadence at any time while playing.
+    var r3 = el("div", "np-row np-settings");
+    r3.appendChild(el("span", "np-set-label", "Poll every"));
+    var sel = el("select", "np-select");
+    sel.title = "Polling interval";
+    sel.setAttribute("aria-label", "Polling interval");
+    var cur = loadPollInterval();
+    for (var i = 1; i <= 10; i++) {
+      var op = el("option", "", i + " s");
+      op.value = String(i);
+      if (i === cur) op.selected = true;
+      sel.appendChild(op);
+    }
+    sel.addEventListener("change", function () {
+      setPollInterval(parseInt(sel.value, 10) || DEFAULT_POLL);
+    });
+    r3.appendChild(sel);
+    r3.appendChild(el("span", "np-set-label", "seconds"));
+    ctrl.appendChild(r3);
+
     playerBox.appendChild(ctrl);
   }
 
   // one control call; a 401 refreshes once and retries (same rule as the
-  // reads), a dead refresh token carries e.dead
-  function playerPut(path, params) {
+  // reads), a dead refresh token carries e.dead. method: PUT for the state
+  // setters (play/pause/volume/shuffle/repeat/seek), POST for next/previous.
+  function playerCmd(method, path, params) {
     var q = "";
     for (var k in (params || {})) {
       if (!params.hasOwnProperty(k)) continue;
       q += (q ? "&" : "") + encodeURIComponent(k) + "=" + encodeURIComponent(params[k]);
     }
-    return authedFetch(PLAYER_URL + path + (q ? "?" + q : ""), { method: "PUT" }, true);
+    return authedFetch(PLAYER_URL + path + (q ? "?" + q : ""), { method: method }, true);
   }
 
   // toggle on the freshest known state, then re-poll to pick up the new icon
   function actPlayPause() {
     var playing = !!(playerState && playerState.is_playing);
-    return playerPut(playing ? "/pause" : "/play", {}).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", playing ? "/pause" : "/play", {}).then(fetchPlayerState).catch(onPlayerError);
   }
-  function actNext() { return playerPut("/next").then(fetchPlayerState).catch(onPlayerError); }
-  function actPrev() { return playerPut("/previous").then(fetchPlayerState).catch(onPlayerError); }
+  // February 2026 Web API change: skip to next/previous moved from PUT to
+  // POST (PUT now 405s).
+  function actNext() { return playerCmd("POST", "/next").then(fetchPlayerState).catch(onPlayerError); }
+  function actPrev() { return playerCmd("POST", "/previous").then(fetchPlayerState).catch(onPlayerError); }
   function actSeek(ms) {
     var it = playerState && playerState.item;
     if (it && it.duration_ms) ms = Math.max(0, Math.min(ms, it.duration_ms));
-    return playerPut("/position", { position_ms: Math.round(ms) }).then(fetchPlayerState).catch(onPlayerError);
+    // February 2026 Web API change: the seek endpoint was renamed from
+    // /position to /seek (same position_ms query param; /position now 404s).
+    return playerCmd("PUT", "/seek", { position_ms: Math.round(ms) }).then(fetchPlayerState).catch(onPlayerError);
   }
   function actSeekOffset(deltaMs) {
     var cur = playerState && typeof playerState.progress_ms === "number" ? playerState.progress_ms : 0;
@@ -487,16 +605,16 @@
   function actVolume(v01) {
     var v = Math.max(0, Math.min(1, v01));
     playerVolume = v; // the bar reflects the last value we asked for
-    return playerPut("/volume", { volume_percent: Math.round(v * 100) }).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", "/volume", { volume_percent: Math.round(v * 100) }).then(fetchPlayerState).catch(onPlayerError);
   }
   function actShuffle(on) {
-    return playerPut("/shuffle", { state: !!on }).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", "/shuffle", { state: !!on }).then(fetchPlayerState).catch(onPlayerError);
   }
   // repeat cycles off -> context -> track -> off (the API's three states)
   function actRepeatCycle() {
     var mode = (playerState && playerState.repeat_state) || "off";
     var next = mode === "off" ? "context" : (mode === "context" ? "track" : "off");
-    return playerPut("/repeat", { state: next }).then(fetchPlayerState).catch(onPlayerError);
+    return playerCmd("PUT", "/repeat", { state: next }).then(fetchPlayerState).catch(onPlayerError);
   }
 
   // single-flight refresh: a /me 401 and a /me/player 401 can land at the
@@ -823,7 +941,7 @@
       stopPlayer: stopPlayer,
       playerArtwork: playerArtwork,
       fmtTime: fmtTime,
-      playerPut: playerPut,
+      playerCmd: playerCmd,
       actPlayPause: actPlayPause,
       actNext: actNext,
       actPrev: actPrev,
@@ -832,8 +950,13 @@
       actVolume: actVolume,
       actShuffle: actShuffle,
       actRepeatCycle: actRepeatCycle,
-      keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY },
-      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL }
+      // poll interval: task 111 (1..10 s, user-selectable)
+      setPollInterval: setPollInterval,
+      loadPollInterval: loadPollInterval,
+      // proactive token refresh: task 108
+      scheduleRefresh: scheduleRefresh,
+      keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY },
+      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL, DEFAULT_POLL: DEFAULT_POLL }
     };
     window.__spotify = api;
   }

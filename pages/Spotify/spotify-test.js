@@ -2,7 +2,7 @@
 // Stubs just enough DOM / browser API to load the real file (or a generated
 // copy with a fake CLIENT_ID), then drives its real logic (auth flow, code
 // exchange, token store, /me display, now-playing display (task 106),
-// media controls (task 107), refresh, disconnect) through the
+// media controls (task 107), poll interval (task 111), refresh, disconnect) through the
 // window.__spotify dev hook and the DOM the file builds.
 //
 // Run: node spotify-test.js
@@ -51,6 +51,9 @@ function makeEl(tag) {
     children: [],
     firstChild: null,
     _listeners: {},
+    // form values (the poll-interval select reads .value on change)
+    value: "",
+    selected: false,
     // the control bars read this to map a click to a fraction of the bar
     getBoundingClientRect() { return { left: 0, width: 200, top: 0, height: 8 }; },
     appendChild(c) { this.children.push(c); if (!this.firstChild) this.firstChild = c; return c; },
@@ -92,6 +95,8 @@ function makeEl(tag) {
     // ev (e.g. {clientX}) is passed through so bar-click seek/volume can be
     // tested deterministically against getBoundingClientRect() above.
     click(ev) { (this._listeners["click"] || []).forEach((f) => f(ev || {})); },
+    change(ev) { (this._listeners["change"] || []).forEach((f) => f(ev || {})); },
+    mousedown(ev) { (this._listeners["mousedown"] || []).forEach((f) => f(ev || {})); },
     text() { // recursive text content (buttons can be nested in action rows)
       let s = this.textContent || "";
       for (const c of this.children) s += c.text ? c.text() : (c.textContent || "");
@@ -99,16 +104,26 @@ function makeEl(tag) {
     }
   };
   Object.defineProperty(el, "className", {
-    get() { return this._cls || ""; },
-    set(v) { this._cls = v; }
+    get() { return el._cls || ""; },
+    set(v) { el._cls = v; }
   });
+  // a minimal classList, synced with the className getter/setter above
+  el.classList = {
+    add(c) { if ((" " + (el._cls || "") + " ").indexOf(" " + c + " ") < 0) el._cls = (el._cls ? el._cls + " " : "") + c; },
+    remove(c) { el._cls = (" " + (el._cls || "") + " ").split(" " + c + " ").join(" ").replace(/^\s+|\s+$/g, ""); },
+    contains(c) { return (" " + (el._cls || "") + " ").indexOf(" " + c + " ") >= 0; }
+  };
   return el;
 }
 const widget = makeEl("div");
 const els = { "spotify-widget": widget };
-// the widget element is shared across tests: empty it before each one
+// the widget element is shared across tests: empty it before each one.
+// Poll interval (task 111) persists in localStorage; a stale value must not
+// leak between tests, so fresh() also clears the previous sandbox's storage.
 function fresh() {
   while (widget.children.length) widget.removeChild(widget.children[0]);
+  if (widget._storage) for (const k of Object.keys(widget._storage._d)) delete widget._storage._d[k];
+  if (widget._wl) for (const k of Object.keys(widget._wl)) widget._wl[k] = [];
 }
 // deep button lookup (the Disconnect button is nested in .spotify-actions)
 function findBtn(pred) {
@@ -216,6 +231,9 @@ function sandbox(opts) {
     getElementById(id) { return els[id] || makeEl("div"); },
     createElement(tag) { return makeEl(tag); }
   };
+  // window-level listeners (the scrub uses window mousemove/mouseup, task
+  // 110). Cleared by fresh() so a stale handler can't fire in the next test.
+  const windowListeners = {};
   const window = {
     crypto: {
       getRandomValues(arr) {
@@ -229,7 +247,15 @@ function sandbox(opts) {
           return Uint8Array.from(h);
         }
       }
-    }
+    },
+    addEventListener(t, f) { (windowListeners[t] = windowListeners[t] || []).push(f); },
+    removeEventListener(t, f) {
+      const arr = windowListeners[t];
+      if (!arr) return;
+      const i = arr.indexOf(f);
+      if (i >= 0) arr.splice(i, 1);
+    },
+    fireWindow(type, ev) { (windowListeners[type] || []).slice().forEach((f) => f(ev || {})); }
   };
   const TextEncoderStub = class {
     encode(s) { return Uint8Array.from(Buffer.from(String(s), "utf8")); }
@@ -237,20 +263,31 @@ function sandbox(opts) {
   const URLSearchParamsStub = URLSearchParams;
 
   const src = fs.readFileSync(path.join(__dirname, clientFile), "utf8");
-  // deterministic fake timers: the widget's 5 s poll + 1 s progress ticker
+  // deterministic fake timers: the widget's poll + 1 s progress ticker
   // register but never fire, so the suite stays deterministic and the node
-  // process can exit.
+  // process can exit. (Changing the poll interval re-arms the loop, which
+  // triggers ONE immediate poll - the tests queue that extra response.)
   const timers = [];
   const fakeSetInterval = (fn, ms) => { timers.push({ fn, ms, dead: false }); return timers.length; };
   const fakeClearInterval = (id) => { if (id && timers[id - 1]) timers[id - 1].dead = true; };
+  // one-shot fakes too (the proactive token refresh, task 108): a REAL Node
+  // timer here would keep the process alive for its delay.
+  const timeouts = [];
+  const fakeSetTimeout = (fn, ms) => { timeouts.push({ fn, ms, dead: false }); return timeouts.length; };
+  const fakeClearTimeout = (id) => { if (id && timeouts[id - 1]) timeouts[id - 1].dead = true; };
   const fn = new Function("window", "document", "location", "history", "fetch",
     "localStorage", "btoa", "URLSearchParams", "TextEncoder", "setInterval", "clearInterval",
+    "setTimeout", "clearTimeout",
     src + "\n;return window.__spotify;");
   const api = fn(window, document, location, history, fetchMock.fn,
     storage, (s) => Buffer.from(String(s), "binary").toString("base64"),
-    URLSearchParamsStub, TextEncoderStub, fakeSetInterval, fakeClearInterval);
+    URLSearchParamsStub, TextEncoderStub, fakeSetInterval, fakeClearInterval,
+    fakeSetTimeout, fakeClearTimeout);
   if (!api) throw new Error("dev hook missing");
-  return { api, storage, document, location, history, fetchMock, timers,
+  widget._wl = windowListeners; // fresh() clears the previous sandbox's listeners
+  widget._storage = storage; // fresh() clears the previous sandbox's storage
+  return { api, storage, document, location, history, fetchMock, timers, timeouts,
+    fireWindow: (type, ev) => { (windowListeners[type] || []).slice().forEach((f) => f(ev || {})); },
     get assigned() { return assigned; } };
 }
 
@@ -607,17 +644,17 @@ function sandbox(opts) {
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track, at 60 s)
-      { status: 204, body: null, match: PLAYER + "/next" },                                          // PUT /next
+      { status: 204, body: null, match: PLAYER + "/next" },                                          // POST /next (Feb 2026 API change)
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/previous" },                                       // PUT /previous
+      { status: 204, body: null, match: PLAYER + "/previous" },                                       // POST /previous
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=65000" },                     // +5 s seek
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=65000" },                         // +5 s seek
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=55000" },                     // -5 s seek
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=55000" },                         // -5 s seek
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=75000" },                     // bar-click seek (25%)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=75000" },                         // bar-click seek (25%)
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // re-poll
-      { status: 204, body: null, match: PLAYER + "/position?position_ms=0" },                         // clamped actSeek(-999)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=0" },                             // clamped actSeek(-999)
       { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER }                        // re-poll
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
@@ -627,27 +664,31 @@ function sandbox(opts) {
     const np = widget.byClass("np-box")[0];
     findCtrlBtn("Next track").click();
     await ticks();
-    check("controls: next PUTs /next", f.calls.some((c) => c.url === PLAYER + "/next" && c.opts.method === "PUT"));
+    // February 2026 Web API: skip next/previous is POST (PUT 405s)
+    check("controls: next POSTs /next", f.calls.some((c) => c.url === PLAYER + "/next" && c.opts.method === "POST"));
     findCtrlBtn("Previous track").click();
     await ticks();
-    check("controls: prev PUTs /previous", f.calls.some((c) => c.url === PLAYER + "/previous" && c.opts.method === "PUT"));
+    check("controls: prev POSTs /previous", f.calls.some((c) => c.url === PLAYER + "/previous" && c.opts.method === "POST"));
     findCtrlBtn("Seek forward 5 seconds").click();
     await ticks();
-    const fwd = f.calls.find((c) => c.url.indexOf(PLAYER + "/position?position_ms=") === 0 && c.url.indexOf("65000") >= 0);
-    check("controls: +5 s seek PUTs /position?position_ms=65000 (60 s + 5 s)", !!fwd);
+    // February 2026 Web API: seek moved from /position to /seek (same param)
+    const fwd = f.calls.find((c) => c.url.indexOf(PLAYER + "/seek?position_ms=") === 0 && c.url.indexOf("65000") >= 0);
+    check("controls: +5 s seek PUTs /seek?position_ms=65000 (60 s + 5 s)", !!fwd);
     const back = findCtrlBtn("Seek back 5 seconds");
     back.click();
     await ticks();
-    check("controls: -5 s seek PUTs position_ms=55000 (60 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=55000"));
-    // bar click at 25% of a 300000 ms track -> 75000 ms (bar width 200, clientX 50)
+    check("controls: -5 s seek PUTs position_ms=55000 (60 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=55000"));
+    // bar scrub at 25% of a 300000 ms track -> 75000 ms (bar width 200,
+    // press at clientX 50, release at the same point = a click-length scrub)
     const bar = np.byClass("np-prog")[0];
-    bar.click({ clientX: 50 });
+    bar.mousedown({ clientX: 50, button: 0 });
+    s.fireWindow("mouseup", {});
     await ticks();
-    check("controls: bar click PUTs /position?position_ms=75000 (25% of 5:00)", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=75000"));
+    check("controls: bar press-release PUTs /seek?position_ms=75000 (25% of 5:00)", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=75000"));
     // clamping: actSeek(-999) must be clamped to 0, not a negative ms
     s.api.actSeek(-999);
     await ticks();
-    check("controls: actSeek clamps to [0, duration]", f.calls.some((c) => c.url === PLAYER + "/position?position_ms=0"));
+    check("controls: actSeek clamps to [0, duration]", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=0"));
   }
 
   // ---- 18: volume (bar + steps), shuffle + repeat cycle ----
@@ -696,12 +737,21 @@ function sandbox(opts) {
     check("controls: repeat PUTs state=context", f.calls.some((c) => c.url === PLAYER + "/repeat?state=context"));
     check("controls: repeat button highlighted when active",
       (() => { const b = findCtrlBtn("Repeat: context"); return b && b.className.indexOf("np-on") >= 0; })());
+    check("controls: repeat context (all) has NO '1' badge",
+      (() => { const b = findCtrlBtn("Repeat: context"); return !b || !b.children.some((c) => c.className === "np-repeat-one"); })());
     findCtrlBtn("Repeat: context").click();
     await ticks();
     check("controls: repeat PUTs state=track", f.calls.some((c) => c.url === PLAYER + "/repeat?state=track"));
+    // repeat-one (track) must be visually distinct from repeat-all (context):
+    // a "1" badge on the button (task 109)
+    check("controls: repeat track shows the '1' badge",
+      (() => { const b = findCtrlBtn("Repeat: track");
+               return b && b.children.some((c) => c.className === "np-repeat-one" && c.textContent === "1"); })());
     findCtrlBtn("Repeat: track").click();
     await ticks();
     check("controls: repeat PUTs state=off (cycle closed)", f.calls.some((c) => c.url === PLAYER + "/repeat?state=off"));
+    check("controls: repeat off shows no '1' badge",
+      (() => { const b = findCtrlBtn("Repeat: off"); return !b || !b.children.some((c) => c.className === "np-repeat-one"); })());
   }
 
   // ---- 19: idle (204) -> controls rendered but disabled ----
@@ -719,11 +769,24 @@ function sandbox(opts) {
     const np = widget.byClass("np-box")[0];
     const buttons = [];
     (function walk(n) { for (const c of n.children) { if (c.type === "button") buttons.push(c); walk(c); } })(np);
-    check("idle: control buttons rendered with the transport set", buttons.length === 7 &&
-      findCtrlBtn("Play") && findCtrlBtn("Next track") && findCtrlBtn("Volume down"));
-    check("idle: all control buttons disabled (no active device)", buttons.length === 7 && buttons.every((b) => b.disabled));
-    // a 204 poll = nothing playing: no card, idle line
-    check("idle: 'Nothing playing' line, no now-playing card", !!np.byClass("np-idle")[0] && !np.byClass("np-title")[0]);
+    check("idle: control buttons rendered with the full set (seek + transport + volume)", buttons.length === 9 &&
+      findCtrlBtn("Play") && findCtrlBtn("Next track") && findCtrlBtn("Volume down") &&
+      findCtrlBtn("Seek back 5 seconds") && findCtrlBtn("Seek forward 5 seconds"));
+    check("idle: all control buttons disabled (no active device)", buttons.length === 9 && buttons.every((b) => b.disabled));
+    // a 204 poll = nothing playing: no card, idle box
+    check("idle: 'Nothing playing' box, no now-playing card", !!np.byClass("np-idle")[0] && !np.byClass("np-title")[0]);
+    // the idle state is a box element (div) like .np-card, so its CSS can
+    // carry the card's exact dimensions and the controls never shift (task 112)
+    const idle = np.byClass("np-idle")[0];
+    check("idle: rendered as a box element (div) like the now-playing card", !!idle && idle.tagName === "div");
+    // the seek row + times row stay rendered while idle, so nothing below the
+    // box moves: an empty dimmed bar and 0:00 / 0:00 labels
+    const idleBars = np.byClass("np-prog");
+    check("idle: seek + volume bars still rendered (seek bar dimmed/inert)",
+      idleBars.length === 2 && idleBars[0].className.indexOf("np-disabled") >= 0);
+    const idleTimes = np.byClass("np-time");
+    check("idle: times row rendered as 0:00 / 0:00", idleTimes.length === 2 &&
+      idleTimes[0].textContent === "0:00" && idleTimes[1].textContent === "0:00");
   }
 
   // ---- 20: control PUT 401 -> refresh once -> retry (shares the /me 401 path) ----
@@ -733,9 +796,9 @@ function sandbox(opts) {
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({}), match: PLAYER },                                       // poll 1
-      { status: 401, body: {}, match: PLAYER + "/next" },                                         // PUT /next: stale token
+      { status: 401, body: {}, match: PLAYER + "/next" },                                         // POST /next: stale token
       { status: 200, body: { access_token: "AT7", refresh_token: "RT7", expires_in: 3600 }, match: TOKEN },  // refresh
-      { status: 204, body: null, match: PLAYER + "/next" },                                       // PUT /next retry (new token)
+      { status: 204, body: null, match: PLAYER + "/next" },                                       // POST /next retry (new token)
       { status: 200, body: trackState({}), match: PLAYER }                                        // re-poll after control
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
@@ -750,6 +813,157 @@ function sandbox(opts) {
       nextCalls.length === 2 && nextCalls[1].opts.headers.Authorization === "Bearer AT7");
     check("control 401: no session-expiry UI (refresh succeeded)",
       !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
+  }
+
+  // ---- 21: poll interval (task 111) - selectable 1..10 s, persisted, re-arms loop ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                                      // poll 1
+      { status: 200, body: trackState({}), match: PLAYER }                                       // immediate re-poll on interval change
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    // the settings row is the 3rd row in the controls block
+    const settings = np.byClass("np-settings")[0];
+    check("poll: settings row rendered (label + select + label)", !!settings && settings.children.length === 3);
+    const sel = settings && settings.children[1];
+    check("poll: select is a real <select> element", !!sel && sel.tagName === "select");
+    // one option per second 1..10, default 5 s preselected
+    check("poll: 10 options, 1 s .. 10 s", sel && sel.children.length === 10 &&
+      sel.children.map((o) => o.value).join(",") === "1,2,3,4,5,6,7,8,9,10");
+    const defaultOpt = sel && sel.children[4]; // value 5
+    check("poll: default 5 s preselected", !!defaultOpt && defaultOpt.selected === true);
+    // the first poll timer runs at the default 5000 ms
+    const pollTimers = s.timers.filter((t) => !t.dead && t.ms === 5000);
+    check("poll: loop initially armed at 5000 ms", pollTimers.length === 1);
+    // user picks 2 s -> stored + the loop re-armed at 2000 ms (old timer cleared)
+    sel.value = "2";
+    sel.change();
+    check("poll: 2 stored in localStorage", s.storage.getItem("hg75_spotify_poll") === "2");
+    const newTimers = s.timers.filter((t) => !t.dead && t.ms === 2000);
+    const oldTimers = s.timers.filter((t) => !t.dead && t.ms === 5000);
+    check("poll: loop re-armed at 2000 ms after change", newTimers.length === 1 && oldTimers.length === 0);
+    // next load reads the stored value: a fresh sandbox must poll at 2 s, not 5
+    const f2 = makeFetch();
+    f2.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER }                                       // poll 1
+    );
+    const s2 = sandbox({ fetchMock: f2, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s2.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s2.storage.setItem("hg75_spotify_poll", "2");
+    s2.document._domReady();
+    await ticks();
+    check("poll: stored 2 s survives reload (loop at 2000 ms)", s2.timers.some((t) => !t.dead && t.ms === 2000));
+    // corrupt/invalid stored values fall back to the default 5 s
+    s2.storage.setItem("hg75_spotify_poll", "99");
+    check("poll: out-of-range stored value clamps back to default 5 s", s2.api.loadPollInterval() === 5);
+    s2.storage.setItem("hg75_spotify_poll", "not-a-number");
+    check("poll: garbage stored value falls back to default 5 s", s2.api.loadPollInterval() === 5);
+  }
+
+  // ---- 22: proactive token refresh (task 108) - one-shot ahead of expiry ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER },
+      { status: 200, body: { access_token: "AT_FRESH", refresh_token: "RT_FRESH", expires_in: 3600 }, match: TOKEN }
+    );
+    // token expires in 30 min -> the proactive refresh is scheduled 20 min
+    // out (expiry minus the 10 min margin)
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT_OLD", refresh: "RT_OLD", expires: Date.now() + 30 * 60 * 1000 }));
+    s.document._domReady();
+    await ticks();
+    check("refresh: a one-shot proactive timer is scheduled ~20 min out (30 min - 10 min margin)",
+      s.timeouts.length === 1 && Math.abs(s.timeouts[0].ms - 20 * 60 * 1000) < 5000);
+    // fire the timer: the refresh endpoint is hit with the refresh token and the
+    // new access token is stored - no "Connect again", just a quiet renewal
+    s.timeouts[0].fn();
+    await ticks();
+    const tok = JSON.parse(s.storage.getItem("hg75_spotify_token") || "null");
+    check("refresh: firing the timer renews the access token", tok && tok.access === "AT_FRESH" && tok.refresh === "RT_FRESH");
+    check("refresh: the renewal used grant_type=refresh_token",
+      f.calls.some((c) => c.url === TOKEN && new URLSearchParams(c.body).get("grant_type") === "refresh_token"));
+    check("refresh: no session-expiry UI after a successful proactive refresh",
+      !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
+  }
+
+  // ---- 23: proactive refresh is NOT scheduled when it can't help ----
+  {
+    // already inside the 10 min margin: the reactive 401 path owns the renewal
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT", refresh: "RT", expires: Date.now() + 5 * 60 * 1000 }));
+    s.document._domReady();
+    await ticks();
+    check("refresh: inside the 10 min margin -> no proactive timer (401 path handles it)", s.timeouts.length === 0);
+  }
+  {
+    // no refresh token at all: nothing to renew with
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState(), match: PLAYER }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT", refresh: null, expires: Date.now() + 30 * 60 * 1000 }));
+    s.document._domReady();
+    await ticks();
+    check("refresh: no refresh token -> no proactive timer", s.timeouts.length === 0);
+  }
+
+  // ---- 24: scrubbing the timeline (task 110) - drag to seek ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=225000" },                    // release seek (75%)
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER }                        // re-poll
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const bar = widget.byClass("np-box")[0].byClass("np-prog")[0];
+    const fill = bar.children[0];
+    const seekCalls = () => f.calls.filter((c) => c.url.indexOf(PLAYER + "/seek?") === 0).length;
+    // press at 25% (clientX 50 of a 200px bar): the fill jumps to the pressed
+    // position, but NO seek is fired while the button is held
+    bar.mousedown({ clientX: 50, button: 0 });
+    check("scrub: press moves the fill to 25% immediately", fill.style.width === "25.00%");
+    check("scrub: no seek fires while the button is held", seekCalls() === 0);
+    // drag across to 75% (clientX 150): the fill follows the pointer, still no seek
+    s.fireWindow("mousemove", { clientX: 150 });
+    check("scrub: dragging tracks the pointer (fill now 75%)", fill.style.width === "75.00%");
+    check("scrub: still no seek while dragging", seekCalls() === 0);
+    // release: ONE seek to the release position (75% of 300000 = 225000 ms)
+    s.fireWindow("mouseup", {});
+    await ticks();
+    check("scrub: release PUTs /seek?position_ms=225000 (75% of 5:00)",
+      f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=225000"));
+    check("scrub: exactly one seek fired (release only)", seekCalls() === 1);
+    // after release the listeners are gone: moving the mouse again does nothing
+    s.fireWindow("mousemove", { clientX: 10 });
+    s.fireWindow("mouseup", {});
+    await ticks();
+    check("scrub: pointer events are ignored after release", seekCalls() === 1);
   }
 
   // ---------------------------------------------------------------- summary

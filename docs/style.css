@@ -567,7 +567,7 @@ body.anim-close #showhide img {
   white-space: nowrap;
 }
 .np-artist {
-  color: #bff;
+  color: #55f; /* site text blue (was #bff, a cyan that read out of scheme, task 113) */
   margin: 3px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -580,10 +580,21 @@ body.anim-close #showhide img {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* idle state ("Nothing playing"): a box with the EXACT dimensions of the
+   .np-card (same padding, border and content height, task 112) so the seek
+   row, times row and controls below never move when the state changes. The
+   content height equals the card's: the 88px artwork plus its 2px border. */
 .np-idle {
+  box-sizing: content-box;
   color: #88b;
   text-align: center;
-  margin: 12px 0;
+  height: 92px;
+  padding: 10px;
+  background: #191919;
+  border: 4px solid #111;
+  border-radius: 10px;
+  max-width: 420px;
+  margin: 0 auto;
 }
 .np-prog {
   height: 8px;
@@ -626,7 +637,10 @@ body.anim-close #showhide img {
 }
 .np-prog[title] { cursor: pointer; }
 .np-prog.np-disabled { cursor: default; }
+/* while the timeline is being scrubbed (task 110): the bar is grabbed */
+.np-prog.np-dragging { cursor: grabbing; }
 .np-btn {
+  position: relative; /* anchor for the repeat "1" badge */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -642,7 +656,36 @@ body.anim-close #showhide img {
 .np-btn:disabled { cursor: default; opacity: 0.35; }
 .np-btn.np-on img { filter: none; }
 .np-btn.np-on { background: rgba(85, 136, 255, 0.25); }
+/* the "1" badge that marks repeat-ONE, so it is visually distinct from
+   repeat-ALL (context) - task 109 (the API has three repeat states but
+   the icon set has only one Repeat glyph) */
+.np-repeat-one {
+  position: absolute;
+  top: 0;
+  right: 0;
+  color: #55f;
+  font: 700 0.55rem/1 "Hack", monospace;
+  background: #191919;
+  border: 1px solid #55f;
+  border-radius: 3px;
+  padding: 0 1px;
+}
 .np-ctrls { margin-top: 14px; }
+/* poll-interval row (task 111): a muted settings line under the controls;
+   the picker is small like button.small, site-colored (blue on dark) */
+.np-settings { margin-top: 12px; gap: 4px; }
+.np-set-label { color: #88b; font-size: 80%; }
+.np-select {
+  color: #bff;
+  background: #44f;
+  border: 2px solid #222;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 75%;
+  padding: 2px 4px;
+  cursor: pointer;
+  outline: none;
+}
 
 /* ---------- small screens ---------- */
 @media (max-width: 600px) {
