@@ -596,12 +596,15 @@
   //   /play  /pause  /next  /previous
   //   /position?position_ms=N     /volume?volume_percent=N (0..100)
   //   /shuffle?state=true|false   /repeat?state=off|context|track
-  // Volume is not reported by GET /me/player, so the volume bar tracks the
-  // last value we set (starts full). Buttons use the local icon set shipped
-  // in docs/assets/Spotify/; everything is rebuilt on each poll so the
+  // The volume bar's truth is the DEVICE (task 118): /me/player reports
+  // device.volume_percent + device.supports_volume, so the bar syncs to the
+  // real device level when one is reported, and the whole volume row is
+  // hidden when the device explicitly cannot be volume-controlled (setting
+  // it there has no effect). Buttons use the local icon set shipped in
+  // docs/assets/Spotify/; everything is rebuilt on each poll so the
   // icons/states always match the freshest state.
   var ICON_DIR = "../../docs/assets/Spotify/";
-  var playerVolume = 1;         // last volume set, 0..1 (see above)
+  var playerVolume = 1;         // 0..1; follows device.volume_percent when reported
 
   // a small icon button for the control rows (disabled = not clickable)
   function npBtn(icon, label, disabled, onClick) {
@@ -650,28 +653,37 @@
     r1.appendChild(rp);
     ctrl.appendChild(r1);
 
-    // volume: [-] [click the bar to set] [+]
-    var r2 = el("div", "np-row");
-    r2.appendChild(npBtn("VolumeDown", "Volume down", !active, function () {
-      actVolume(playerVolume - 0.1);
-    }));
-    var vbar = el("div", "np-prog" + (active ? "" : " np-disabled"));
-    var vfill = el("div", "np-fill");
-    vfill.style.width = (playerVolume * 100).toFixed(1) + "%";
-    vbar.appendChild(vfill);
-    if (active) {
-      vbar.title = "Set volume";
-      vbar.addEventListener("click", function (ev) {
-        var rect = vbar.getBoundingClientRect();
-        if (!rect || !rect.width) return;
-        actVolume(((ev.clientX || 0) - rect.left) / rect.width);
-      });
+    // volume row: [-] [click the bar to set] [+]. HIDDEN when the device
+    // says supports_volume: false (the row would be dead there, task 118);
+    // when the device reports a volume, the bar is synced to it, so the +/-
+    // steps and bar clicks start from the REAL level, not a stale local one.
+    var dev = state && state.device;
+    var volPct = (dev && typeof dev.volume_percent === "number" &&
+      dev.volume_percent >= 0 && dev.volume_percent <= 100) ? dev.volume_percent : null;
+    if (!(dev && dev.supports_volume === false)) {
+      if (volPct !== null) playerVolume = volPct / 100; // sync to the device
+      var r2 = el("div", "np-row");
+      r2.appendChild(npBtn("VolumeDown", "Volume down", !active, function () {
+        actVolume(playerVolume - 0.1);
+      }));
+      var vbar = el("div", "np-prog" + (active ? "" : " np-disabled"));
+      var vfill = el("div", "np-fill");
+      vfill.style.width = (playerVolume * 100).toFixed(1) + "%";
+      vbar.appendChild(vfill);
+      if (active) {
+        vbar.title = "Set volume";
+        vbar.addEventListener("click", function (ev) {
+          var rect = vbar.getBoundingClientRect();
+          if (!rect || !rect.width) return;
+          actVolume(((ev.clientX || 0) - rect.left) / rect.width);
+        });
+      }
+      r2.appendChild(vbar);
+      r2.appendChild(npBtn("VolumeUp", "Volume up", !active, function () {
+        actVolume(playerVolume + 0.1);
+      }));
+      ctrl.appendChild(r2);
     }
-    r2.appendChild(vbar);
-    r2.appendChild(npBtn("VolumeUp", "Volume up", !active, function () {
-      actVolume(playerVolume + 0.1);
-    }));
-    ctrl.appendChild(r2);
 
     // poll-interval row: a fixed set of small 1..10 s options (task 111).
     // The picker is plain HTML and never rebuilt by the progress ticker,

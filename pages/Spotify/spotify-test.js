@@ -1205,6 +1205,60 @@ function sandbox(opts) {
       !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
   }
 
+  // ---- 30: volume row - hidden when unsupported, synced to the device (task 118) ----
+  // /me/player's device object carries supports_volume + volume_percent:
+  // supports_volume:false -> the whole volume row is HIDDEN (setting the
+  // volume on such a device has no effect); a numeric volume_percent -> the
+  // bar syncs to the REAL device level (so +/- steps start from it).
+  {
+    // (a) device says supports_volume: false -> no volume row at all, but the
+    // rest of the controls (and the seek bar) stay
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ device: { id: "d2", name: "Kitchen Sonos", is_active: true, supports_volume: false, volume_percent: 42 } }), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATV", refresh: "RTV", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    check("volhide: device supports_volume:false -> Volume down/up buttons gone",
+      !findCtrlBtn("Volume down") && !findCtrlBtn("Volume up"));
+    check("volhide: only the seek bar remains (no volume bar)", np.byClass("np-prog").length === 1);
+    check("volhide: transport row is untouched (play/next/shuffle still there)",
+      !!findCtrlBtn("Next track") && !!findCtrlBtn("Play") && !!findCtrlBtn("Shuffle: off"));
+  }
+  {
+    // (b) device reports volume_percent: 42 -> the bar syncs to 42.0% and the
+    // next step starts FROM the device value (up -> 52), not from a stale 100
+    fresh();
+    const f = makeFetch();
+    const dev = { id: "d3", name: "Living room TV", is_active: true, supports_volume: true, volume_percent: 42 };
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ device: dev }), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE },
+      { status: 204, body: null, match: PLAYER + "/volume?volume_percent=52" },
+      { status: 200, body: trackState({ device: dev }), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATV", refresh: "RTV", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    const volFill = np.byClass("np-prog")[1].children[0];
+    check("volsync: bar syncs to the device's volume_percent (42.0%, not 100.0%)",
+      volFill.style.width === "42.0%");
+    findCtrlBtn("Volume up").click();
+    await ticks();
+    check("volsync: volume up steps from the device value (42 -> 52)",
+      f.calls.some((c) => c.url === PLAYER + "/volume?volume_percent=52"));
+  }
+
   // ---------------------------------------------------------------- summary
   console.log("\n" + pass + " passed, " + fail + " failed");
   if (fail > 0) process.exit(1);
