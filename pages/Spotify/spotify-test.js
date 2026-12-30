@@ -148,9 +148,13 @@ function findCtrlBtn(title) { return findBtn((c) => c.title === title); }
 function makeFetch() {
   const calls = [];
   let queue = [];
+  const held = []; // "held" responses: resolved only when heldRelease() is called,
+  // to simulate an in-flight request (the window in which queued presses land)
   return {
     calls,
     queue,
+    heldCount: () => held.length,
+    heldRelease: () => { held.splice(0).forEach((release) => release()); },
     fn: (url, opts) => {
       const u = String(url);
       calls.push({ url: u, opts: opts || {}, body: opts && opts.body });
@@ -160,11 +164,13 @@ function makeFetch() {
       }
       if (idx < 0) return Promise.reject(new Error("no mock response queued for " + u));
       const next = queue.splice(idx, 1)[0];
-      return Promise.resolve({
+      const res = {
         status: next.status,
         ok: next.status >= 200 && next.status < 300,
         json: () => Promise.resolve(next.body)
-      });
+      };
+      if (next.held) return new Promise((resolve) => held.push(() => resolve(res)));
+      return Promise.resolve(res);
     }
   };
 }
@@ -172,6 +178,21 @@ function makeFetch() {
 const TOKEN = "https://accounts.spotify.com/api/token";
 const ME = "https://api.spotify.com/v1/me";
 const PLAYER = "https://api.spotify.com/v1/me/player";
+const QUE = "https://api.spotify.com/v1/me/player/queue";
+
+// a queued track for the up-next tests (task 115)
+function qitem(name, artist) {
+  return {
+    id: name, type: "track",
+    name: name,
+    artists: [{ name: artist }],
+    album: { name: "album", images: [{ url: "https://i.s.example/q.jpg" }] }
+  };
+}
+// a GET /me/player/queue body (QueueObject)
+function queueResp(items) {
+  return { currently_playing: trackState({}).item, queue: items };
+}
 
 // a realistic GET /me/player body (CurrentlyPlayingContextObject) for the
 // display tests: the item lives at state.item, the position at the top level
@@ -181,6 +202,7 @@ function trackState(extra) {
     is_playing: false,
     progress_ms: 60000,
     item: {
+      id: "stairway",
       name: "Stairway To Heaven",
       artists: [{ name: "Led Zeppelin" }],
       album: {
@@ -964,6 +986,223 @@ function sandbox(opts) {
     s.fireWindow("mouseup", {});
     await ticks();
     check("scrub: pointer events are ignored after release", seekCalls() === 1);
+  }
+
+  // ---- 25: +/-5 s queue (task 114) - repeated presses all apply, cap 5 ----
+  // Without the queue, rapid presses all read the SAME stale progress_ms and
+  // target the same absolute position (only the first is audible). The queue
+  // applies EVERY press: the first fires immediately, the rest wait while that
+  // seek is in flight, and once it resolves the queued presses are batched
+  // into ONE more seek. At most seekQueueMax (5) presses wait in the queue,
+  // so a 7th rapid press is dropped (6 of 7 apply = 65000, then one 90000).
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ progress_ms: 60000 }), match: PLAYER },                       // poll 1 (300000 ms track)
+      { status: 204, body: null, held: true, match: PLAYER + "/seek?position_ms=65000" },             // press 1 (+5 s), HELD = in flight
+      { status: 200, body: trackState({ progress_ms: 65000 }), match: PLAYER },                        // re-poll (reflects only the 1st seek)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=90000" },                          // batch of the 5 queued presses (+25 s)
+      { status: 200, body: trackState({ progress_ms: 90000 }), match: PLAYER },                        // re-poll (90 s)
+      { status: 204, body: null, match: PLAYER + "/seek?position_ms=85000" },                          // single back press (-5 s)
+      { status: 200, body: trackState({ progress_ms: 85000 }), match: PLAYER }                         // re-poll (85 s)
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT11", refresh: "RT11", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const fwd = findCtrlBtn("Seek forward 5 seconds");
+    const fwdCalls = () => f.calls.filter((c) => c.url.indexOf(PLAYER + "/seek?position_ms=") === 0);
+    // 7 rapid presses: press 1 fires (held), presses 2-6 fill the queue (cap 5), press 7 dropped
+    fwd.click(); fwd.click(); fwd.click(); fwd.click(); fwd.click(); fwd.click(); fwd.click();
+    // nothing has resolved yet: 1 seek in flight (held), 5 waiting in the queue (at cap)
+    check("queue: 7 presses -> 1st seek in flight (held), 5 waiting", fwdCalls().length === 1 && f.heldCount() === 1);
+    check("queue: queue capped at 5 pending", s.api.seekQueue.length === 5);
+    // the in-flight seek resolves -> re-poll -> the 5 queued presses batch out
+    f.heldRelease();
+    await ticks();
+    check("queue: 6 of 7 presses applied (65000, then batched 90000 = 60 s + 30 s)",
+      fwdCalls().map((c) => c.url).join(",") ===
+      (PLAYER + "/seek?position_ms=65000") + "," + (PLAYER + "/seek?position_ms=90000"));
+    check("queue: 7th press dropped (capped, no 95000)", !f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=95000"));
+    check("queue: queue drains to empty", s.api.seekQueue.length === 0);
+    // a single press on the backward button still works (one -5 s seek)
+    findCtrlBtn("Seek back 5 seconds").click();
+    await ticks();
+    check("queue: single back press -> /seek?position_ms=85000 (90 s - 5 s)", f.calls.some((c) => c.url === PLAYER + "/seek?position_ms=85000"));
+    check("queue: single press still drains to empty", s.api.seekQueue.length === 0);
+  }
+
+  // ---- 26: up-next queue + previous track (task 115) - display ----
+  // GET /me/player/queue -> { currently_playing, queue: [] }; the previous
+  // track is tracked LOCALLY (no Web API endpoint for it) from the poll loop
+  // and shown dimmed with a "Last:" label above the upcoming list.
+  {
+    fresh();
+    const f = makeFetch();
+    const A = qitem("Track A", "Artist A"), B = qitem("Track B", "Artist B");
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                                          // poll 1 (initial)
+      { status: 200, body: queueResp([A, B]), match: QUE },                                           // queue after poll 1
+      { status: 200, body: trackState({}), match: PLAYER },                                           // poll 2 (driven below)
+      { status: 200, body: queueResp([A, B]), match: QUE }                                            // queue after poll 2
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const qbox = widget.byClass("np-queuebox")[0];
+    check("qdisp: queue box exists and was fetched from /me/player/queue", !!qbox && f.calls.some((c) => c.url === QUE));
+    // no previous track yet (first song of the session): header + 2 upcoming rows
+    const rows = qbox.byClass("np-q-row");
+    check("qdisp: 2 upcoming rows, no previous row yet", rows.length === 2 && qbox.byClass("np-q-last").length === 0);
+    check("qdisp: upcoming titles in order (A then B)", rows[0] && rows[1] &&
+      rows[0].text().indexOf("Track A") >= 0 && rows[1].text().indexOf("Track B") >= 0);
+    check("qdisp: artist rendered under the title", rows[0].byClass("np-q-artist").length === 1 &&
+      rows[0].byClass("np-q-artist")[0].textContent === "Artist A");
+    check("qdisp: thumbnail loaded from the album images", rows[0].byClass("np-q-thumb").length === 1 &&
+      rows[0].byClass("np-q-thumb")[0].src === "https://i.s.example/q.jpg");
+    // the first poll already triggered the first queue fetch
+    check("qdisp: queue fetched once after the first successful poll", f.calls.filter((c) => c.url === QUE).length === 1);
+    // drive a second poll: it re-fetches the queue (skip/next support)
+    s.api.fetchPlayerState();
+    await ticks();
+    check("qdisp: queue re-fetched after the next successful poll (2 total)", f.calls.filter((c) => c.url === QUE).length === 2);
+    // the "previous" row appears once the tracker has saved an older song
+    s.storage.setItem(s.api.keys.PREV, JSON.stringify({ id: "Track A", name: "Track A", artists: [{ name: "Artist A" }], album: { name: "a", images: [] } }));
+    s.api.renderQueue();
+    const last = qbox.byClass("np-q-last");
+    check("qdisp: previous row shows the last item, dimmed + labeled", last.length === 1 &&
+      last[0].byClass("np-q-lastlabel").length === 1 && last[0].byClass("np-q-lastlabel")[0].textContent === "Last:");
+    check("qdisp: previous row sits above the upcoming rows", qbox.byClass("np-queue")[0].children[1].byClass("np-q-lastlabel").length === 1);
+    check("qdisp: upcoming rows are untouched by the previous row", qbox.byClass("np-q-row").length === 3);
+  }
+
+  // ---- 27: previous-track tracking (task 115) - track change across polls ----
+  // The poll loop notices the item changed: the old song is saved as "the one
+  // that played before" (persisted in localStorage, so it survives reloads).
+  {
+    fresh();
+    const f = makeFetch();
+    const newSong = Object.assign({}, trackState({}).item, { id: "NEW", name: "New Song", artists: [{ name: "New Band" }] });
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                                             // poll 1: Stairway
+      { status: 200, body: queueResp([]), match: QUE },                                                  // queue 1 (empty)
+      { status: 200, body: trackState({ item: newSong }), match: PLAYER },                                // poll 2: New Song
+      { status: 200, body: queueResp([]), match: QUE }                                                   // queue 2
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    // after poll 1: current is saved, no previous yet
+    check("prevtrack: first song saved as current", s.storage.getItem(s.api.keys.CUR) &&
+      JSON.parse(s.storage.getItem(s.api.keys.CUR)).id === "stairway" && !s.storage.getItem(s.api.keys.PREV));
+    // drive poll 2 (the next song): the old song becomes "the one played before"
+    s.api.fetchPlayerState();
+    await ticks();
+    const prevRow = s.storage.getItem(s.api.keys.PREV);
+    check("prevtrack: track change saves the old song as previous",
+      prevRow && JSON.parse(prevRow).name === "Stairway To Heaven");
+    check("prevtrack: current updated to the new song", JSON.parse(s.storage.getItem(s.api.keys.CUR)).name === "New Song");
+    // the queue display now shows the old song as the dimmed "Last:" row
+    const qbox = widget.byClass("np-queuebox")[0];
+    const last = qbox.byClass("np-q-last");
+    check("prevtrack: display shows the previous track with a Last: label",
+      last.length === 1 && last[0].text().indexOf("Stairway To Heaven") >= 0 && last[0].byClass("np-q-lastlabel").length === 1);
+    // the same song polled again does NOT overwrite the previous (no change)
+    const before = s.storage.getItem(s.api.keys.PREV);
+    s.api.renderPlayer(trackState({ item: newSong }));
+    check("prevtrack: same-song poll keeps the previous row unchanged", s.storage.getItem(s.api.keys.PREV) === before);
+  }
+
+  // ---- 28: queue edge states (task 115) - empty queue + idle + cap ----
+  {
+    fresh();
+    const f = makeFetch();
+    const items = [];
+    for (let i = 1; i <= 12; i++) items.push(qitem("T" + i, "Art")); // 12 -> cap 10 + "+2 more"
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                 // poll 1
+      { status: 200, body: queueResp(items), match: QUE }                   // 12 upcoming
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const qbox = widget.byClass("np-queuebox")[0];
+    check("qedge: long queue capped at 10 rows", qbox.byClass("np-q-row").length === 10);
+    check("qedge: overflow noted as +2 more", qbox.byClass("np-queue-empty").some((n) => n.textContent === "+2 more"));
+  }
+  {
+    // empty queue (no explicit next songs): the section still renders, muted
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const qbox = widget.byClass("np-queuebox")[0];
+    check("qedge: empty queue shows a muted 'Nothing queued' (no rows)",
+      qbox.byClass("np-q-row").length === 0 && qbox.byClass("np-queue-empty").some((n) => n.textContent === "Nothing queued"));
+  }
+  {
+    // idle (204, no device playing): no queue fetch, no section at all -
+    // and a previously rendered section is cleared by the idle poll
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                  // poll 1: playing
+      { status: 200, body: queueResp([qitem("Q1", "A1")]), match: QUE },    // queue 1
+      { status: 204, body: null, match: PLAYER }                             // poll 2: stopped
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const qbox = widget.byClass("np-queuebox")[0];
+    // while playing: the queue section IS rendered (the fetch happened on poll 1)
+    check("qedge: playing -> queue section rendered", qbox.children.length === 1 &&
+      qbox.byClass("np-q-title").some((n) => n.textContent === "Q1"));
+    // the player stops (204): the section is cleared by the idle poll
+    s.api.fetchPlayerState();
+    await ticks();
+    check("qedge: idle -> section cleared by the 204 poll", qbox.children.length === 0);
+    check("qedge: idle -> exactly one queue fetch in total (playing only)", f.calls.filter((c) => c.url === QUE).length === 1);
+  }
+
+  // ---- 29: queue 401 retry (task 115) - same refresh-once path as the poll ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                                   // poll 1
+      { status: 401, body: {}, match: QUE },                                                  // queue: stale token
+      { status: 200, body: { access_token: "ATQ7", refresh_token: "RTQ7", expires_in: 3600 }, match: TOKEN },
+      { status: 200, body: queueResp([qitem("Q1", "A1")]), match: QUE }                       // queue retry (new token)
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "OLD", refresh: "RTQ0", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const qCalls = f.calls.filter((c) => c.url === QUE);
+    check("q401: queue retried after a 401 (2 calls)", qCalls.length === 2);
+    check("q401: retry used the refreshed Bearer token", qCalls.length === 2 && qCalls[1].opts.headers.Authorization === "Bearer ATQ7");
+    check("q401: queue rendered after the retry",
+      widget.byClass("np-queuebox")[0].byClass("np-q-title").some((n) => n.textContent === "Q1"));
+    check("q401: no session-expiry UI (refresh succeeded)",
+      !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
   }
 
   // ---------------------------------------------------------------- summary

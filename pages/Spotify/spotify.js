@@ -49,12 +49,18 @@
   // PUTs on the same path (SKILL.md 4.4). A 404 here just means no device is
   // playing - handled as an idle state, never an error.
   var PLAYER_URL = "https://api.spotify.com/v1/me/player";
+  // The up-next queue comes from the matching endpoint (same read scope as
+  // the player state). The Web API has no "previous track" - that one is
+  // tracked locally (see noteTrackChange, task 115).
+  var QUEUE_URL = "https://api.spotify.com/v1/me/player/queue";
 
   // localStorage keys (hg75_ prefix, try/catch wrapped like everywhere else)
   var TOKEN_KEY = "hg75_spotify_token";       // JSON {access, refresh, expires}
   var PROFILE_KEY = "hg75_spotify_profile";   // JSON {name, avatar, product}
   var PENDING_KEY = "hg75_spotify_pkce";      // JSON {verifier, state} while authorizing
   var POLL_KEY = "hg75_spotify_poll";         // the user's poll interval, "1".."10" (s)
+  var PREV_KEY = "hg75_spotify_prev";        // last item played (JSON) - task 115
+  var CUR_KEY = "hg75_spotify_cur";          // last item seen (JSON) - task 115
 
   var api = null; // dev/test seam, assigned at the bottom (window.__spotify)
 
@@ -262,6 +268,7 @@
 
   function renderPlayer(state) {
     playerState = state;
+    noteTrackChange(state && state.item); // previous-track tracking (task 115)
     if (!playerBox) return;
     while (playerBox.firstChild) playerBox.removeChild(playerBox.firstChild);
     // /me/player shape (Web API "Get Playback State", CurrentlyPlayingContext
@@ -394,10 +401,14 @@
   // or active" - the API's no-device answer; 404 treated the same, as some
   // older responses used it) renders the idle state; the interval keeps
   // running so playback is picked up automatically when a device plays.
+  // Returns the re-poll promise so a control call's .then(fetchPlayerState)
+  // waits for the state to refresh before it resolves (e.g. the +/-5 s queue
+  // re-flush reads a FRESH progress_ms for the next batch, not a stale one).
   function fetchPlayerState() {
-    authedFetch(PLAYER_URL, {}, true).then(function (res) {
+    return authedFetch(PLAYER_URL, {}, true).then(function (res) {
       if (res.status === 204 || res.status === 404) {
         renderPlayer({});
+        renderQueue(); // no active device: clear any stale queue rows (task 115)
         return null;
       }
       return res.json().catch(function () { return null; }).then(function (data) {
@@ -407,6 +418,7 @@
           throw e;
         }
         renderPlayer(data);
+        triggerQueue(); // a skip/next/new track should refresh the queue now (task 115)
         return data;
       });
     }).catch(function (e) {
@@ -429,6 +441,8 @@
   function stopPlayer() {
     if (playerTimer) { clearInterval(playerTimer); playerTimer = null; }
     if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+    if (queueTimer) queueTimer = null; // an in-flight queue fetch won't re-render
+    queueBox = null;
   }
 
   // Start the poll loop (idempotent - called from render() once connected).
@@ -461,6 +475,120 @@
         // silent here - the 401 retry handles the real decision
       });
     }, delay);
+  }
+
+  // ---- up-next queue + previous track (task 115) ----
+  // Upcoming songs: GET /me/player/queue -> { currently_playing, queue: [] }.
+  // The "previous track" is NOT in the Web API - it is tracked locally: every
+  // successful render remembers the item it showed; when the playing item
+  // changes, the old one is saved (CUR_KEY -> PREV_KEY) so it survives a
+  // reload. The queue is refetched after every successful player poll, so a
+  // skip/next updates the display without waiting for the next interval tick.
+  var QUEUE_MAX_ROWS = 10;      // a long queue would bloat the widget
+  var queueBox = null;          // the .np-queuebox div (renderQueue paints it)
+  var queueCache = null;        // last queue array (stale until the next fetch)
+  var queueTimer = null;        // in-flight fetchQueue promise (null = idle)
+
+  // wire the queue section into the widget (called from render() when connected).
+  // The queue is NOT fetched here: the first SUCCESSFUL player poll triggers
+  // the first fetch (a 204 / idle poll clears the section instead), so we
+  // never hit /queue when nothing is playing.
+  function setupQueue(q) {
+    queueBox = q;
+  }
+
+  // Refetch, one at a time. Errors are swallowed here on purpose: the player
+  // poll owns the session decision (401 -> refresh -> "Connect again"), and a
+  // failed queue fetch just keeps the last display - the next poll retries.
+  function triggerQueue() {
+    if (!playerBox || !loadToken() || queueTimer) return;
+    queueTimer = fetchQueue().then(function () {
+      queueTimer = null;
+      if (queueBox) renderQueue();
+    }).catch(function () {
+      queueTimer = null; // transient: keep the display, next poll retries
+    });
+  }
+
+  function fetchQueue() {
+    return authedFetch(QUEUE_URL, {}, true).then(function (res) {
+      if (res.status === 204 || res.status === 404) {
+        queueCache = []; // no active device -> nothing queued
+        return null;
+      }
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok || !data) {
+          var e = new Error("Spotify queue failed (" + res.status + ")");
+          e.status = res.status;
+          throw e;
+        }
+        queueCache = data.queue && data.queue.length ? data.queue : [];
+        return queueCache;
+      });
+    });
+  }
+
+  // Previous-track tracking: the item the last render showed is stored in
+  // CUR_KEY (and so is every new song). When the playing item changes, the
+  // old item becomes "the one that played before" (CUR_KEY -> PREV_KEY).
+  // Idle renders (no item) change nothing, so a pause keeps the last row.
+  function noteTrackChange(item) {
+    if (!item || !item.id) return;
+    var cur = loadJson(CUR_KEY);
+    if (cur && cur.id && String(cur.id) === String(item.id)) return; // same song
+    if (cur && cur.name) storeSet(PREV_KEY, JSON.stringify(cur));
+    storeSet(CUR_KEY, JSON.stringify(item));
+  }
+
+  function renderQueue() {
+    if (!queueBox) return;
+    while (queueBox.firstChild) queueBox.removeChild(queueBox.firstChild);
+    var t = playerState && playerState.item;
+    if (!t || !t.name) return; // idle: no current track -> no section at all
+    var items = queueCache || [];
+    var prev = loadJson(PREV_KEY);
+
+    var sec = el("div", "np-queue");
+    sec.appendChild(el("div", "np-queue-h", "Up next"));
+    // the track played before the current one (tracked locally - the Web API
+    // has no "previous track" endpoint). Dimmed, above the upcoming list.
+    if (prev && prev.name && String(prev.id) !== String(t.id)) {
+      sec.appendChild(queueRow(prev, true));
+    }
+    if (items.length) {
+      var n = Math.min(items.length, QUEUE_MAX_ROWS);
+      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], false));
+      if (items.length > n) {
+        sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
+      }
+    } else {
+      sec.appendChild(el("div", "np-queue-empty", "Nothing queued"));
+    }
+    queueBox.appendChild(sec);
+  }
+
+  // one row: [thumbnail] title / artist; the previous row gets a "Last:"
+  // label and is dimmed (.np-q-last).
+  function queueRow(item, isLast) {
+    var row = el("div", "np-q-row" + (isLast ? " np-q-last" : ""));
+    if (isLast) row.appendChild(el("span", "np-q-lastlabel", "Last:"));
+    var url = pickImage(playerArtwork(item));
+    if (url) {
+      var img = document.createElement("img");
+      img.src = url;
+      img.alt = "";
+      img.title = item.name;
+      img.className = "np-q-thumb";
+      row.appendChild(img);
+    } else {
+      row.appendChild(el("div", "np-q-thumb np-q-ph"));
+    }
+    var info = el("div", "np-q-info");
+    info.appendChild(el("p", "np-q-title", item.name || ""));
+    var artists = (item.artists || []).map(function (a) { return a.name; }).join(", ");
+    if (artists) info.appendChild(el("p", "np-q-artist", artists));
+    row.appendChild(info);
+    return row;
   }
 
   // ---- media controls (task 107) ----
@@ -598,9 +726,35 @@
     // /position to /seek (same position_ms query param; /position now 404s).
     return playerCmd("PUT", "/seek", { position_ms: Math.round(ms) }).then(fetchPlayerState).catch(onPlayerError);
   }
-  function actSeekOffset(deltaMs) {
+  // +/-5 s as a queue (task 114): each press is one +5 s / -5 s. Without a
+  // queue, rapid presses all read the SAME stale progress_ms and target the
+  // same absolute position, so only the first one is audible. Instead each
+  // press adds its delta to seekQueue, and a SINGLE seek is in flight at a
+  // time: the first press fires immediately, the next presses wait in the
+  // queue, and when the in-flight seek's re-poll refreshes the state the
+  // queued presses are batched into ONE more seek (current + sum). Cap: at
+  // most seekQueueMax pending presses (5), so a burst of >=6 presses moves at
+  // most 5 * 5 s = 25 s (a press dropped to keep the cap is a no-op).
+  var seekQueue = [];
+  var seekQueueMax = 5;
+  var seekInFlight = false;
+  function flushSeekQueue() {
+    if (seekQueue.length === 0) return Promise.resolve();
+    if (seekInFlight) return Promise.resolve(); // this seek will batch them on completion
+    seekInFlight = true;
+    var total = 0;
+    for (var i = 0; i < seekQueue.length; i++) total += seekQueue[i];
+    seekQueue.length = 0;
     var cur = playerState && typeof playerState.progress_ms === "number" ? playerState.progress_ms : 0;
-    return actSeek(cur + deltaMs);
+    return actSeek(cur + total).then(function () {
+      seekInFlight = false;
+      // any presses that landed while the request was in flight -> next batch
+      if (seekQueue.length > 0) return flushSeekQueue();
+    });
+  }
+  function actSeekOffset(deltaMs) {
+    if (seekQueue.length < seekQueueMax) seekQueue.push(deltaMs); // at the cap, drop
+    return flushSeekQueue();
   }
   function actVolume(v01) {
     var v = Math.max(0, Math.min(1, v01));
@@ -823,6 +977,11 @@
     var npBox = el("div", "np-box");
     box.appendChild(npBox);
     setupPlayer(npBox);
+    // up-next queue + previous track (task 115): its own box under the
+    // now-playing area, so the profile swap / player re-renders never touch it
+    var qBox = el("div", "np-queuebox");
+    box.appendChild(qBox);
+    setupQueue(qBox);
 
     var actions = el("div", "spotify-actions");
     var disconnect = el("button", "btn", "Disconnect");
@@ -947,6 +1106,8 @@
       actPrev: actPrev,
       actSeek: actSeek,
       actSeekOffset: actSeekOffset,
+      seekQueue: seekQueue,
+      seekQueueMax: seekQueueMax,
       actVolume: actVolume,
       actShuffle: actShuffle,
       actRepeatCycle: actRepeatCycle,
@@ -955,8 +1116,16 @@
       loadPollInterval: loadPollInterval,
       // proactive token refresh: task 108
       scheduleRefresh: scheduleRefresh,
-      keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY },
-      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL, DEFAULT_POLL: DEFAULT_POLL }
+      // up-next queue + previous track: task 115
+      fetchQueue: fetchQueue,
+      triggerQueue: triggerQueue,
+      renderQueue: renderQueue,
+      noteTrackChange: noteTrackChange,
+      queueCache: function () { return queueCache; },
+      keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY,
+        PREV: PREV_KEY, CUR: CUR_KEY },
+      config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL,
+        QUEUE_URL: QUEUE_URL, DEFAULT_POLL: DEFAULT_POLL }
     };
     window.__spotify = api;
   }
