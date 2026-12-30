@@ -689,7 +689,8 @@ body.anim-close #showhide img {
 
 /* up-next queue + previous track (task 115): its own card under the
    now-playing box, same width/palette as .np-card. Rows: a small thumbnail,
-   a yellow title, a blue artist; the previous ("Last:") row is dimmed. */
+   a yellow title, a blue artist; the current ("Now:") row is highlighted,
+   the previous ("Last:") row is dimmed. */
 .np-queuebox { margin-top: 10px; }
 .np-queue {
   padding: 10px;
@@ -710,8 +711,9 @@ body.anim-close #showhide img {
   gap: 10px;
   margin-top: 8px;
 }
+.np-q-now { background: rgba(85, 85, 255, 0.14); border-radius: 8px; } /* task 116 */
 .np-q-last { opacity: 0.55; } /* the previous track: dimmed, not clickable */
-.np-q-lastlabel {
+.np-q-label {
   flex-shrink: 0;
   width: 40px;
   color: #88b;

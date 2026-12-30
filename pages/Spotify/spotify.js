@@ -550,28 +550,33 @@
 
     var sec = el("div", "np-queue");
     sec.appendChild(el("div", "np-queue-h", "Up next"));
-    // the track played before the current one (tracked locally - the Web API
-    // has no "previous track" endpoint). Dimmed, above the upcoming list.
-    if (prev && prev.name && String(prev.id) !== String(t.id)) {
-      sec.appendChild(queueRow(prev, true));
-    }
     if (items.length) {
       var n = Math.min(items.length, QUEUE_MAX_ROWS);
-      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], false));
+      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
       if (items.length > n) {
         sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
       }
     } else {
       sec.appendChild(el("div", "np-queue-empty", "Nothing queued"));
     }
+    // the current track, highlighted, between the up-next list and the
+    // history (task 116) - it sits in the queue display, not just the card.
+    sec.appendChild(queueRow(t, "now"));
+    // the track played before the current one (tracked locally - the Web API
+    // has no "previous track" endpoint). Dimmed, below the current row.
+    if (prev && prev.name && String(prev.id) !== String(t.id)) {
+      sec.appendChild(queueRow(prev, "last"));
+    }
     queueBox.appendChild(sec);
   }
 
-  // one row: [thumbnail] title / artist; the previous row gets a "Last:"
-  // label and is dimmed (.np-q-last).
-  function queueRow(item, isLast) {
-    var row = el("div", "np-q-row" + (isLast ? " np-q-last" : ""));
-    if (isLast) row.appendChild(el("span", "np-q-lastlabel", "Last:"));
+  // one row: [thumbnail] title / artist. kind: "" upcoming, "now" the
+  // highlighted current track (task 116), "last" the previous one (dimmed).
+  function queueRow(item, kind) {
+    var cls = kind === "now" ? " np-q-now" : (kind === "last" ? " np-q-last" : "");
+    var row = el("div", "np-q-row" + cls);
+    if (kind === "now") row.appendChild(el("span", "np-q-label", "Now:"));
+    if (kind === "last") row.appendChild(el("span", "np-q-label", "Last:"));
     var url = pickImage(playerArtwork(item));
     if (url) {
       var img = document.createElement("img");

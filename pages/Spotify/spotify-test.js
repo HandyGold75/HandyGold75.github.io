@@ -1055,15 +1055,22 @@ function sandbox(opts) {
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
     check("qdisp: queue box exists and was fetched from /me/player/queue", !!qbox && f.calls.some((c) => c.url === QUE));
-    // no previous track yet (first song of the session): header + 2 upcoming rows
+    // no previous track yet (first song of the session): 2 upcoming + the now row
     const rows = qbox.byClass("np-q-row");
-    check("qdisp: 2 upcoming rows, no previous row yet", rows.length === 2 && qbox.byClass("np-q-last").length === 0);
+    check("qdisp: 2 upcoming + 1 now row, no previous row yet", rows.length === 3 && qbox.byClass("np-q-last").length === 0);
     check("qdisp: upcoming titles in order (A then B)", rows[0] && rows[1] &&
       rows[0].text().indexOf("Track A") >= 0 && rows[1].text().indexOf("Track B") >= 0);
     check("qdisp: artist rendered under the title", rows[0].byClass("np-q-artist").length === 1 &&
       rows[0].byClass("np-q-artist")[0].textContent === "Artist A");
     check("qdisp: thumbnail loaded from the album images", rows[0].byClass("np-q-thumb").length === 1 &&
       rows[0].byClass("np-q-thumb")[0].src === "https://i.s.example/q.jpg");
+    // the current track: highlighted "Now:" row between the up-next list and
+    // the history (task 116)
+    const nowRow = qbox.byClass("np-q-now")[0];
+    check("qdisp: current row highlighted with a Now: label", !!nowRow &&
+      nowRow.byClass("np-q-label").length === 1 && nowRow.byClass("np-q-label")[0].textContent === "Now:");
+    check("qdisp: now row shows the current song and sits after the upcoming rows",
+      nowRow.text().indexOf("Stairway To Heaven") >= 0 && rows[rows.length - 1] === nowRow);
     // the first poll already triggered the first queue fetch
     check("qdisp: queue fetched once after the first successful poll", f.calls.filter((c) => c.url === QUE).length === 1);
     // drive a second poll: it re-fetches the queue (skip/next support)
@@ -1075,9 +1082,10 @@ function sandbox(opts) {
     s.api.renderQueue();
     const last = qbox.byClass("np-q-last");
     check("qdisp: previous row shows the last item, dimmed + labeled", last.length === 1 &&
-      last[0].byClass("np-q-lastlabel").length === 1 && last[0].byClass("np-q-lastlabel")[0].textContent === "Last:");
-    check("qdisp: previous row sits above the upcoming rows", qbox.byClass("np-queue")[0].children[1].byClass("np-q-lastlabel").length === 1);
-    check("qdisp: upcoming rows are untouched by the previous row", qbox.byClass("np-q-row").length === 3);
+      last[0].byClass("np-q-label").length === 1 && last[0].byClass("np-q-label")[0].textContent === "Last:");
+    // section children: [header, A, B, now, last] - previous BELOW the current
+    check("qdisp: previous row sits below the current row", qbox.byClass("np-queue")[0].children[4] === last[0]);
+    check("qdisp: 4 rows total (2 upcoming + now + last)", qbox.byClass("np-q-row").length === 4);
   }
 
   // ---- 27: previous-track tracking (task 115) - track change across polls ----
@@ -1112,7 +1120,7 @@ function sandbox(opts) {
     const qbox = widget.byClass("np-queuebox")[0];
     const last = qbox.byClass("np-q-last");
     check("prevtrack: display shows the previous track with a Last: label",
-      last.length === 1 && last[0].text().indexOf("Stairway To Heaven") >= 0 && last[0].byClass("np-q-lastlabel").length === 1);
+      last.length === 1 && last[0].text().indexOf("Stairway To Heaven") >= 0 && last[0].byClass("np-q-label").length === 1);
     // the same song polled again does NOT overwrite the previous (no change)
     const before = s.storage.getItem(s.api.keys.PREV);
     s.api.renderPlayer(trackState({ item: newSong }));
@@ -1135,7 +1143,9 @@ function sandbox(opts) {
     s.document._domReady();
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
-    check("qedge: long queue capped at 10 rows", qbox.byClass("np-q-row").length === 10);
+    // 10 upcoming (capped) + the highlighted now row = 11 rows
+    check("qedge: long queue capped at 10 upcoming rows (+ now row)", qbox.byClass("np-q-row").length === 11 &&
+      qbox.byClass("np-q-now").length === 1);
     check("qedge: overflow noted as +2 more", qbox.byClass("np-queue-empty").some((n) => n.textContent === "+2 more"));
   }
   {
@@ -1152,8 +1162,9 @@ function sandbox(opts) {
     s.document._domReady();
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
-    check("qedge: empty queue shows a muted 'Nothing queued' (no rows)",
-      qbox.byClass("np-q-row").length === 0 && qbox.byClass("np-queue-empty").some((n) => n.textContent === "Nothing queued"));
+    check("qedge: empty queue shows a muted 'Nothing queued' (only the now row)",
+      qbox.byClass("np-q-row").length === 1 && qbox.byClass("np-q-now").length === 1 &&
+      qbox.byClass("np-queue-empty").some((n) => n.textContent === "Nothing queued"));
   }
   {
     // idle (204, no device playing): no queue fetch, no section at all -
