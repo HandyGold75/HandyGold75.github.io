@@ -59,8 +59,9 @@
   var PROFILE_KEY = "hg75_spotify_profile";   // JSON {name, avatar, product}
   var PENDING_KEY = "hg75_spotify_pkce";      // JSON {verifier, state} while authorizing
   var POLL_KEY = "hg75_spotify_poll";         // the user's poll interval, "1".."10" (s)
-  var PREV_KEY = "hg75_spotify_prev";        // last item played (JSON) - task 115
   var CUR_KEY = "hg75_spotify_cur";          // last item seen (JSON) - task 115
+  var HIST_KEY = "hg75_spotify_hist";        // up to 3 previous items (JSON list) - task 117
+  var HIST_OPEN_KEY = "hg75_spotify_hist_open"; // history section shown? "0"/"1" - task 117
 
   var api = null; // dev/test seam, assigned at the bottom (window.__spotify)
 
@@ -530,13 +531,21 @@
 
   // Previous-track tracking: the item the last render showed is stored in
   // CUR_KEY (and so is every new song). When the playing item changes, the
-  // old item becomes "the one that played before" (CUR_KEY -> PREV_KEY).
-  // Idle renders (no item) change nothing, so a pause keeps the last row.
+  // old item is pushed into the history list (HIST_KEY, newest first, capped
+  // at HIST_MAX) so it survives a reload (task 117). Idle renders (no item)
+  // change nothing, so a pause keeps the history.
+  var HIST_MAX = 3;           // how many previously played tracks to keep
   function noteTrackChange(item) {
     if (!item || !item.id) return;
     var cur = loadJson(CUR_KEY);
     if (cur && cur.id && String(cur.id) === String(item.id)) return; // same song
-    if (cur && cur.name) storeSet(PREV_KEY, JSON.stringify(cur));
+    if (cur && cur.name) {
+      var hist = loadJson(HIST_KEY);
+      if (!Array.isArray(hist)) hist = [];
+      hist.unshift(cur);
+      if (hist.length > HIST_MAX) hist.length = HIST_MAX;
+      storeSet(HIST_KEY, JSON.stringify(hist));
+    }
     storeSet(CUR_KEY, JSON.stringify(item));
   }
 
@@ -546,7 +555,6 @@
     var t = playerState && playerState.item;
     if (!t || !t.name) return; // idle: no current track -> no section at all
     var items = queueCache || [];
-    var prev = loadJson(PREV_KEY);
 
     var sec = el("div", "np-queue");
     sec.appendChild(el("div", "np-queue-h", "Up next"));
@@ -562,21 +570,43 @@
     // the current track, highlighted, between the up-next list and the
     // history (task 116) - it sits in the queue display, not just the card.
     sec.appendChild(queueRow(t, "now"));
-    // the track played before the current one (tracked locally - the Web API
-    // has no "previous track" endpoint). Dimmed, below the current row.
-    if (prev && prev.name && String(prev.id) !== String(t.id)) {
-      sec.appendChild(queueRow(prev, "last"));
+    // history (task 117): up to 3 previously played tracks (tracked locally -
+    // the Web API has no such endpoint), faded + collapsible, hidden by
+    // default; the user's choice persists. Entries identical to the current
+    // song are skipped (it is the highlighted row above).
+    var hist = loadJson(HIST_KEY);
+    if (!Array.isArray(hist)) hist = [];
+    var histRows = [];
+    for (var j = 0; j < hist.length; j++) {
+      var h = hist[j];
+      if (h && h.name && String(h.id) !== String(t.id)) histRows.push(h);
+    }
+    var histOpen = storeGet(HIST_OPEN_KEY) === "1";
+    var histBtn = el("button", "np-q-hh", (histOpen ? "\u25B2 " : "\u25BC ") + "History");
+    histBtn.type = "button";
+    histBtn.title = "Show/hide previously played tracks";
+    histBtn.setAttribute("aria-expanded", String(histOpen));
+    histBtn.addEventListener("click", function () {
+      storeSet(HIST_OPEN_KEY, histOpen ? "0" : "1");
+      renderQueue();
+    });
+    sec.appendChild(histBtn);
+    if (histOpen) {
+      if (histRows.length) {
+        for (var k = 0; k < histRows.length; k++) sec.appendChild(queueRow(histRows[k], "hist"));
+      } else {
+        sec.appendChild(el("div", "np-queue-empty", "No previous tracks yet"));
+      }
     }
     queueBox.appendChild(sec);
   }
 
   // one row: [thumbnail] title / artist. kind: "" upcoming, "now" the
-  // highlighted current track (task 116), "last" the previous one (dimmed).
+  // highlighted current track (task 116), "hist" a previous one (faded).
   function queueRow(item, kind) {
-    var cls = kind === "now" ? " np-q-now" : (kind === "last" ? " np-q-last" : "");
+    var cls = kind === "now" ? " np-q-now" : (kind === "hist" ? " np-q-hist" : "");
     var row = el("div", "np-q-row" + cls);
     if (kind === "now") row.appendChild(el("span", "np-q-label", "Now:"));
-    if (kind === "last") row.appendChild(el("span", "np-q-label", "Last:"));
     var url = pickImage(playerArtwork(item));
     if (url) {
       var img = document.createElement("img");
@@ -1140,7 +1170,7 @@
       noteTrackChange: noteTrackChange,
       queueCache: function () { return queueCache; },
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY,
-        PREV: PREV_KEY, CUR: CUR_KEY },
+        CUR: CUR_KEY, HIST: HIST_KEY, HIST_OPEN: HIST_OPEN_KEY },
       config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL,
         QUEUE_URL: QUEUE_URL, DEFAULT_POLL: DEFAULT_POLL }
     };

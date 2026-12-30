@@ -1034,10 +1034,11 @@ function sandbox(opts) {
     check("queue: single press still drains to empty", s.api.seekQueue.length === 0);
   }
 
-  // ---- 26: up-next queue + previous track (task 115) - display ----
-  // GET /me/player/queue -> { currently_playing, queue: [] }; the previous
-  // track is tracked LOCALLY (no Web API endpoint for it) from the poll loop
-  // and shown dimmed with a "Last:" label above the upcoming list.
+  // ---- 26: up-next queue + history (task 115/116/117) - display ----
+  // GET /me/player/queue -> { currently_playing, queue: [] }; the current
+  // track is highlighted between the up-next list and the history (task 116),
+  // and the history (up to 3 previous tracks, tracked LOCALLY - no Web API
+  // endpoint) is faded + collapsible, hidden by default (task 117).
   {
     fresh();
     const f = makeFetch();
@@ -1055,9 +1056,12 @@ function sandbox(opts) {
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
     check("qdisp: queue box exists and was fetched from /me/player/queue", !!qbox && f.calls.some((c) => c.url === QUE));
-    // no previous track yet (first song of the session): 2 upcoming + the now row
+    // no history yet (first song of the session): 2 upcoming + the now row,
+    // and the History toggle is closed by default (task 117)
     const rows = qbox.byClass("np-q-row");
-    check("qdisp: 2 upcoming + 1 now row, no previous row yet", rows.length === 3 && qbox.byClass("np-q-last").length === 0);
+    check("qdisp: 2 upcoming + 1 now row, history closed by default", rows.length === 3 &&
+      qbox.byClass("np-q-hist").length === 0 && qbox.byClass("np-q-hh").length === 1 &&
+      qbox.byClass("np-q-hh")[0].text().indexOf("\u25BC") >= 0);
     check("qdisp: upcoming titles in order (A then B)", rows[0] && rows[1] &&
       rows[0].text().indexOf("Track A") >= 0 && rows[1].text().indexOf("Track B") >= 0);
     check("qdisp: artist rendered under the title", rows[0].byClass("np-q-artist").length === 1 &&
@@ -1077,20 +1081,22 @@ function sandbox(opts) {
     s.api.fetchPlayerState();
     await ticks();
     check("qdisp: queue re-fetched after the next successful poll (2 total)", f.calls.filter((c) => c.url === QUE).length === 2);
-    // the "previous" row appears once the tracker has saved an older song
-    s.storage.setItem(s.api.keys.PREV, JSON.stringify({ id: "Track A", name: "Track A", artists: [{ name: "Artist A" }], album: { name: "a", images: [] } }));
+    // history appears once the tracker has saved an older song and the user
+    // opens the section (task 117)
+    s.storage.setItem(s.api.keys.HIST, JSON.stringify([{ id: "Track A", name: "Track A", artists: [{ name: "Artist A" }], album: { name: "a", images: [] } }]));
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
     s.api.renderQueue();
-    const last = qbox.byClass("np-q-last");
-    check("qdisp: previous row shows the last item, dimmed + labeled", last.length === 1 &&
-      last[0].byClass("np-q-label").length === 1 && last[0].byClass("np-q-label")[0].textContent === "Last:");
-    // section children: [header, A, B, now, last] - previous BELOW the current
-    check("qdisp: previous row sits below the current row", qbox.byClass("np-queue")[0].children[4] === last[0]);
-    check("qdisp: 4 rows total (2 upcoming + now + last)", qbox.byClass("np-q-row").length === 4);
+    const hist = qbox.byClass("np-q-hist");
+    check("qdisp: history row shows the previous item when opened", hist.length === 1 && hist[0].text().indexOf("Track A") >= 0);
+    // section children: [header, A, B, now, histBtn, hist] - below the toggle
+    check("qdisp: history sits below the toggle, after the current row", qbox.byClass("np-queue")[0].children[4] === qbox.byClass("np-q-hh")[0] &&
+      qbox.byClass("np-queue")[0].children[5] === hist[0]);
+    check("qdisp: 4 rows total (2 upcoming + now + 1 history)", qbox.byClass("np-q-row").length === 4);
   }
 
-  // ---- 27: previous-track tracking (task 115) - track change across polls ----
-  // The poll loop notices the item changed: the old song is saved as "the one
-  // that played before" (persisted in localStorage, so it survives reloads).
+  // ---- 27: history tracking (task 117) - track change across polls ----
+  // The poll loop notices the item changed: the old song is pushed into the
+  // history list (persisted in localStorage, capped at 3, survives reloads).
   {
     fresh();
     const f = makeFetch();
@@ -1106,25 +1112,28 @@ function sandbox(opts) {
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
-    // after poll 1: current is saved, no previous yet
-    check("prevtrack: first song saved as current", s.storage.getItem(s.api.keys.CUR) &&
-      JSON.parse(s.storage.getItem(s.api.keys.CUR)).id === "stairway" && !s.storage.getItem(s.api.keys.PREV));
-    // drive poll 2 (the next song): the old song becomes "the one played before"
+    // after poll 1: current is saved, no history yet
+    check("histtrack: first song saved as current", s.storage.getItem(s.api.keys.CUR) &&
+      JSON.parse(s.storage.getItem(s.api.keys.CUR)).id === "stairway" && !s.storage.getItem(s.api.keys.HIST));
+    // drive poll 2 (the next song): the old song is pushed into the history
     s.api.fetchPlayerState();
     await ticks();
-    const prevRow = s.storage.getItem(s.api.keys.PREV);
-    check("prevtrack: track change saves the old song as previous",
-      prevRow && JSON.parse(prevRow).name === "Stairway To Heaven");
-    check("prevtrack: current updated to the new song", JSON.parse(s.storage.getItem(s.api.keys.CUR)).name === "New Song");
-    // the queue display now shows the old song as the dimmed "Last:" row
+    const hist = s.storage.getItem(s.api.keys.HIST);
+    check("histtrack: track change pushes the old song into the history",
+      hist && JSON.parse(hist).length === 1 && JSON.parse(hist)[0].name === "Stairway To Heaven");
+    check("histtrack: current updated to the new song", JSON.parse(s.storage.getItem(s.api.keys.CUR)).name === "New Song");
+    // the queue display shows the old song when the history section is open
     const qbox = widget.byClass("np-queuebox")[0];
-    const last = qbox.byClass("np-q-last");
-    check("prevtrack: display shows the previous track with a Last: label",
-      last.length === 1 && last[0].text().indexOf("Stairway To Heaven") >= 0 && last[0].byClass("np-q-label").length === 1);
-    // the same song polled again does NOT overwrite the previous (no change)
-    const before = s.storage.getItem(s.api.keys.PREV);
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
+    s.api.renderQueue();
+    const hrow = qbox.byClass("np-q-hist");
+    check("histtrack: display shows the previous track when history is open",
+      hrow.length === 1 && hrow[0].text().indexOf("Stairway To Heaven") >= 0);
+    check("histtrack: the new (current) song is not repeated in the history", hrow[0].text().indexOf("New Song") < 0);
+    // the same song polled again does NOT change the history (no change)
+    const before = s.storage.getItem(s.api.keys.HIST);
     s.api.renderPlayer(trackState({ item: newSong }));
-    check("prevtrack: same-song poll keeps the previous row unchanged", s.storage.getItem(s.api.keys.PREV) === before);
+    check("histtrack: same-song poll keeps the history unchanged", s.storage.getItem(s.api.keys.HIST) === before);
   }
 
   // ---- 28: queue edge states (task 115) - empty queue + idle + cap ----
@@ -1190,6 +1199,51 @@ function sandbox(opts) {
     await ticks();
     check("qedge: idle -> section cleared by the 204 poll", qbox.children.length === 0);
     check("qedge: idle -> exactly one queue fetch in total (playing only)", f.calls.filter((c) => c.url === QUE).length === 1);
+  }
+
+  // ---- 31: history (task 117) - cap of 3, toggle persistence, skip current ----
+  {
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const qbox = widget.byClass("np-queuebox")[0];
+    // cap: four track changes -> the history keeps at most 3, newest first
+    s.api.noteTrackChange({ id: "S2", name: "S2", artists: [] });
+    s.api.noteTrackChange({ id: "S3", name: "S3", artists: [] });
+    s.api.noteTrackChange({ id: "S4", name: "S4", artists: [] });
+    s.api.noteTrackChange({ id: "S5", name: "S5", artists: [] });
+    const hist = JSON.parse(s.storage.getItem(s.api.keys.HIST));
+    check("hist: capped at 3 entries", hist.length === 3);
+    check("hist: newest first (S4, S3, S2)", hist[0].name === "S4" && hist[1].name === "S3" && hist[2].name === "S2");
+    // toggle: closed by default; a click opens it and the choice persists
+    const hh = qbox.byClass("np-q-hh");
+    check("hist: toggle present, closed by default (down arrow)", hh.length === 1 &&
+      hh[0].text().indexOf("\u25BC") >= 0 && qbox.byClass("np-q-hist").length === 0);
+    hh[0].click();
+    check("hist: click opens the section, state persisted as 1", s.storage.getItem(s.api.keys.HIST_OPEN) === "1" &&
+      qbox.byClass("np-q-hist").length === 3);
+    // rows sit directly below the toggle button
+    check("hist: rows below the toggle", qbox.byClass("np-queue")[0].children[3] === qbox.byClass("np-q-hh")[0] &&
+      qbox.byClass("np-queue")[0].children[4] === qbox.byClass("np-q-hist")[0]);
+    // a second click closes it again
+    qbox.byClass("np-q-hh")[0].click();
+    check("hist: second click closes it again, state persisted as 0", s.storage.getItem(s.api.keys.HIST_OPEN) === "0" &&
+      qbox.byClass("np-q-hist").length === 0);
+    // an entry identical to the current song is skipped (it is the now row)
+    s.storage.setItem(s.api.keys.HIST, JSON.stringify([{ id: "stairway", name: "Stairway To Heaven", artists: [] }, { id: "S9", name: "S9", artists: [] }]));
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
+    s.api.renderQueue();
+    const hs = qbox.byClass("np-q-hist");
+    check("hist: current song is not repeated in the history", hs.length === 1 &&
+      hs[0].text().indexOf("S9") >= 0 && hs[0].text().indexOf("Stairway") < 0);
   }
 
   // ---- 29: queue 401 retry (task 115) - same refresh-once path as the poll ----

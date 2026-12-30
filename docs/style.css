@@ -711,8 +711,34 @@ body.anim-close #showhide img {
   gap: 10px;
   margin-top: 8px;
 }
-.np-q-now { background: rgba(85, 85, 255, 0.14); border-radius: 8px; } /* task 116 */
-.np-q-last { opacity: 0.55; } /* the previous track: dimmed, not clickable */
+/* current track (task 116): highlighted so it is clear it is the one playing */
+.np-q-now {
+  background: rgba(85, 85, 255, 0.18);
+  border-left: 3px solid #55f;
+  border-radius: 8px;
+  padding: 4px 6px;
+  margin: 4px -6px 4px -6px;
+}
+.np-q-now .np-q-title { color: #fff; } /* white beats the yellow, reads as "live" */
+/* history (task 117): previously played tracks, faded + grayed out */
+.np-q-hist { opacity: 0.45; }
+.np-q-hist .np-q-title { color: #999; } /* gray instead of the yellow */
+.np-q-hist .np-q-artist { color: #777; }
+.np-q-hist .np-q-thumb { opacity: 0.7; }
+.np-q-hh {
+  width: 100%;
+  text-align: left;
+  color: #88b;
+  background: none;
+  border: 1px solid #333;
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin-top: 10px;
+  font-family: "Hack", monospace;
+  font-size: 75%;
+  cursor: pointer;
+}
+.np-q-hh:hover { background: rgba(85, 85, 255, 0.12); color: #aab; }
 .np-q-label {
   flex-shrink: 0;
   width: 40px;
