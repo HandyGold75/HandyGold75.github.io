@@ -557,23 +557,11 @@
     var items = queueCache || [];
 
     var sec = el("div", "np-queue");
-    sec.appendChild(el("div", "np-queue-h", "Up next"));
-    if (items.length) {
-      var n = Math.min(items.length, QUEUE_MAX_ROWS);
-      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
-      if (items.length > n) {
-        sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
-      }
-    } else {
-      sec.appendChild(el("div", "np-queue-empty", "Nothing queued"));
-    }
-    // the current track, highlighted, between the up-next list and the
-    // history (task 116) - it sits in the queue display, not just the card.
-    sec.appendChild(queueRow(t, "now"));
-    // history (task 117): up to 3 previously played tracks (tracked locally -
+    // Layout (top to bottom, owner's order): history, current, upcoming.
+    // History (task 117): up to 3 previously played tracks (tracked locally -
     // the Web API has no such endpoint), faded + collapsible, hidden by
     // default; the user's choice persists. Entries identical to the current
-    // song are skipped (it is the highlighted row above).
+    // song are skipped (it is the highlighted row below).
     var hist = loadJson(HIST_KEY);
     if (!Array.isArray(hist)) hist = [];
     var histRows = [];
@@ -597,6 +585,20 @@
       } else {
         sec.appendChild(el("div", "np-queue-empty", "No previous tracks yet"));
       }
+    }
+    // the current track, highlighted (task 116) - between the history and
+    // the up-next list, so it sits in the queue display, not just the card.
+    sec.appendChild(queueRow(t, "now"));
+    // upcoming songs.
+    sec.appendChild(el("div", "np-queue-h", "Up next"));
+    if (items.length) {
+      var n = Math.min(items.length, QUEUE_MAX_ROWS);
+      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
+      if (items.length > n) {
+        sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
+      }
+    } else {
+      sec.appendChild(el("div", "np-queue-empty", "Nothing queued"));
     }
     queueBox.appendChild(sec);
   }

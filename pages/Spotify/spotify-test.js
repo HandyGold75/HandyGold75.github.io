@@ -1062,19 +1062,21 @@ function sandbox(opts) {
     check("qdisp: 2 upcoming + 1 now row, history closed by default", rows.length === 3 &&
       qbox.byClass("np-q-hist").length === 0 && qbox.byClass("np-q-hh").length === 1 &&
       qbox.byClass("np-q-hh")[0].text().indexOf("\u25BC") >= 0);
-    check("qdisp: upcoming titles in order (A then B)", rows[0] && rows[1] &&
-      rows[0].text().indexOf("Track A") >= 0 && rows[1].text().indexOf("Track B") >= 0);
-    check("qdisp: artist rendered under the title", rows[0].byClass("np-q-artist").length === 1 &&
-      rows[0].byClass("np-q-artist")[0].textContent === "Artist A");
-    check("qdisp: thumbnail loaded from the album images", rows[0].byClass("np-q-thumb").length === 1 &&
-      rows[0].byClass("np-q-thumb")[0].src === "https://i.s.example/q.jpg");
-    // the current track: highlighted "Now:" row between the up-next list and
-    // the history (task 116)
+    // the upcoming rows follow the now row (history closed): rows[1] = A, rows[2] = B
+    check("qdisp: upcoming titles in order (A then B)", rows[1] && rows[2] &&
+      rows[1].text().indexOf("Track A") >= 0 && rows[2].text().indexOf("Track B") >= 0);
+    check("qdisp: artist rendered under the title", rows[1].byClass("np-q-artist").length === 1 &&
+      rows[1].byClass("np-q-artist")[0].textContent === "Artist A");
+    check("qdisp: thumbnail loaded from the album images", rows[1].byClass("np-q-thumb").length === 1 &&
+      rows[1].byClass("np-q-thumb")[0].src === "https://i.s.example/q.jpg");
+    // the current track: highlighted "Now:" row between the history and
+    // the up-next list (task 116); history is closed here, so it is the
+    // first row (the upcoming rows follow it)
     const nowRow = qbox.byClass("np-q-now")[0];
     check("qdisp: current row highlighted with a Now: label", !!nowRow &&
       nowRow.byClass("np-q-label").length === 1 && nowRow.byClass("np-q-label")[0].textContent === "Now:");
-    check("qdisp: now row shows the current song and sits after the upcoming rows",
-      nowRow.text().indexOf("Stairway To Heaven") >= 0 && rows[rows.length - 1] === nowRow);
+    check("qdisp: now row shows the current song and sits before the upcoming rows",
+      nowRow.text().indexOf("Stairway To Heaven") >= 0 && rows[0] === nowRow);
     // the first poll already triggered the first queue fetch
     check("qdisp: queue fetched once after the first successful poll", f.calls.filter((c) => c.url === QUE).length === 1);
     // drive a second poll: it re-fetches the queue (skip/next support)
@@ -1088,10 +1090,14 @@ function sandbox(opts) {
     s.api.renderQueue();
     const hist = qbox.byClass("np-q-hist");
     check("qdisp: history row shows the previous item when opened", hist.length === 1 && hist[0].text().indexOf("Track A") >= 0);
-    // section children: [header, A, B, now, histBtn, hist] - below the toggle
-    check("qdisp: history sits below the toggle, after the current row", qbox.byClass("np-queue")[0].children[4] === qbox.byClass("np-q-hh")[0] &&
-      qbox.byClass("np-queue")[0].children[5] === hist[0]);
-    check("qdisp: 4 rows total (2 upcoming + now + 1 history)", qbox.byClass("np-q-row").length === 4);
+    // section children: [histBtn, hist, now, Up next, A, B] - history on top
+    // renderQueue rebuilt the section above, so re-fetch the now row fresh
+    check("qdisp: history on top, current in the middle, upcoming at the bottom",
+      qbox.byClass("np-queue")[0].children[0] === qbox.byClass("np-q-hh")[0] &&
+      qbox.byClass("np-queue")[0].children[1] === hist[0] &&
+      qbox.byClass("np-queue")[0].children[2] === qbox.byClass("np-q-now")[0] &&
+      qbox.byClass("np-queue")[0].children[3].textContent === "Up next");
+    check("qdisp: 4 rows total (1 history + now + 2 upcoming)", qbox.byClass("np-q-row").length === 4);
   }
 
   // ---- 27: history tracking (task 117) - track change across polls ----
@@ -1230,9 +1236,9 @@ function sandbox(opts) {
     hh[0].click();
     check("hist: click opens the section, state persisted as 1", s.storage.getItem(s.api.keys.HIST_OPEN) === "1" &&
       qbox.byClass("np-q-hist").length === 3);
-    // rows sit directly below the toggle button
-    check("hist: rows below the toggle", qbox.byClass("np-queue")[0].children[3] === qbox.byClass("np-q-hh")[0] &&
-      qbox.byClass("np-queue")[0].children[4] === qbox.byClass("np-q-hist")[0]);
+    // rows sit directly below the toggle button (history is on top now)
+    check("hist: rows below the toggle, on top of the section", qbox.byClass("np-queue")[0].children[0] === qbox.byClass("np-q-hh")[0] &&
+      qbox.byClass("np-queue")[0].children[1] === qbox.byClass("np-q-hist")[0]);
     // a second click closes it again
     qbox.byClass("np-q-hh")[0].click();
     check("hist: second click closes it again, state persisted as 0", s.storage.getItem(s.api.keys.HIST_OPEN) === "0" &&
