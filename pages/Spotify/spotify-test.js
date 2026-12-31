@@ -1256,6 +1256,80 @@ function sandbox(opts) {
       hs[0].text().indexOf("S9") >= 0 && hs[0].text().indexOf("Stairway") < 0);
   }
 
+  // ---- 32: previous-song detection (task 119) - rewind moves a history
+  // track back to the now-playing section and re-queues the tracks in
+  // between (a best-effort display fix; the Web API has no re-queue
+  // endpoint). Detected from the poll diff, so it works whether the
+  // previous was pressed here or the song was selected outside the page.
+  // Scenario: history a/b/c (a oldest), d playing -> next poll b is playing
+  // (sanity: c is up next) -> b leaves the history (only a remains), b is
+  // the now row, c + d are up next.
+  {
+    fresh();
+    const f = makeFetch();
+    const A = qitem("TrackA", "Art"), B = qitem("TrackB", "Art"), C = qitem("TrackC", "Art"), D = qitem("TrackD", "Art");
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },            // poll 1: default track (evicted later)
+      { status: 200, body: queueResp([]), match: QUE }                 // empty queue
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    // play A -> B -> C -> D so the tracker holds history c,b,a (newest
+    // first) with D as the current track; the default initial track is
+    // evicted by the cap of 3.
+    s.api.noteTrackChange(A);
+    s.api.noteTrackChange(B);
+    s.api.noteTrackChange(C);
+    s.api.noteTrackChange(D);
+    let hist = JSON.parse(s.storage.getItem(s.api.keys.HIST));
+    check("rewind: setup - history is c,b,a (newest first)", hist.length === 3 &&
+      hist[0].id === "TrackC" && hist[1].id === "TrackB" && hist[2].id === "TrackA");
+    // the user presses PREVIOUS (or picks B outside the page): next poll = B
+    f.queue.push({ status: 200, body: trackState({ item: B }), match: PLAYER });
+    f.queue.push({ status: 200, body: queueResp([]), match: QUE });
+    s.api.fetchPlayerState();
+    await ticks();
+    hist = JSON.parse(s.storage.getItem(s.api.keys.HIST));
+    check("rewind: B leaves the history, only A remains", hist.length === 1 && hist[0].id === "TrackA");
+    check("rewind: the in-between tracks + the replaced one go to the re-queue (c then d)",
+      s.api.rewindQueue().length === 2 && s.api.rewindQueue()[0].id === "TrackC" && s.api.rewindQueue()[1].id === "TrackD");
+    const qbox = widget.byClass("np-queuebox")[0];
+    const nowRow = qbox.byClass("np-q-now")[0];
+    check("rewind: B is the highlighted now row", !!nowRow && nowRow.text().indexOf("TrackB") >= 0);
+    const rows = qbox.byClass("np-q-row");
+    check("rewind: up next shows C then D (the re-queued tracks first)",
+      rows.length === 3 && rows[1].text().indexOf("TrackC") >= 0 && rows[2].text().indexOf("TrackD") >= 0);
+    // sanity display: history open -> A sits in the history, B in now
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
+    s.api.renderQueue();
+    const histRows = qbox.byClass("np-q-hist");
+    check("rewind: only A in the history, B shown as now", histRows.length === 1 &&
+      histRows[0].text().indexOf("TrackA") >= 0 && qbox.byClass("np-q-now")[0].text().indexOf("TrackB") >= 0);
+    // dedup: the real queue now holds C and D (Spotify re-queued them
+    // itself) -> the re-queued [C, D] is dropped, so nothing shows twice.
+    f.queue.push({ status: 200, body: trackState({ item: B }), match: PLAYER });
+    f.queue.push({ status: 200, body: queueResp([C, D]), match: QUE });
+    s.api.fetchPlayerState();
+    await ticks();
+    const rows2 = qbox.byClass("np-q-row");
+    // A (history, open) + B (now) + C, D (real queue) = 4 rows; C and D each
+    // appear exactly once - the rewind's [C, D] was deduped against the real
+    // queue (without the filter it would show C, D twice -> 6 rows).
+    check("rewind: dedup - tracks already queued are not shown twice",
+      rows2.length === 4 &&
+      rows2.filter((r) => r.text().indexOf("TrackC") >= 0).length === 1 &&
+      rows2.filter((r) => r.text().indexOf("TrackD") >= 0).length === 1);
+    // a forward change (B -> C) clears the re-queue
+    f.queue.push({ status: 200, body: trackState({ item: C }), match: PLAYER });
+    f.queue.push({ status: 200, body: queueResp([D]), match: QUE });
+    s.api.fetchPlayerState();
+    await ticks();
+    check("rewind: forward change clears the re-queue", s.api.rewindQueue().length === 0);
+  }
+
   // ---- 29: queue 401 retry (task 115) - same refresh-once path as the poll ----
   {
     fresh();

@@ -535,15 +535,38 @@
   // at HIST_MAX) so it survives a reload (task 117). Idle renders (no item)
   // change nothing, so a pause keeps the history.
   var HIST_MAX = 3;           // how many previously played tracks to keep
+  // Rewind tracking (task 119): the tracks a previous-song play sent back to
+  // the up-next display. The Web API has no "re-queue" endpoint, so when a
+  // previously played track is detected as now playing (previous button on
+  // this page, or selected outside the webpage), the tracks played AFTER it
+  // plus the one it replaced are shown again at the front of the up-next
+  // list (deduped against the real queue, which Spotify may have re-queued
+  // itself) - visually the queue item goes back to the now-playing section.
+  // Cleared on the next normal (forward) track change and on idle.
+  var rewindQueue = [];
   function noteTrackChange(item) {
     if (!item || !item.id) return;
     var cur = loadJson(CUR_KEY);
     if (cur && cur.id && String(cur.id) === String(item.id)) return; // same song
+    var hist = loadJson(HIST_KEY);
+    if (!Array.isArray(hist)) hist = [];
     if (cur && cur.name) {
-      var hist = loadJson(HIST_KEY);
-      if (!Array.isArray(hist)) hist = [];
-      hist.unshift(cur);
-      if (hist.length > HIST_MAX) hist.length = HIST_MAX;
+      // REWIND (task 119): the new item is one of the previously played
+      // tracks. It leaves the history, and the newer entries (the tracks
+      // played after it, oldest first) plus the track it replaces go back to
+      // the front of the up-next display.
+      var ri = -1;
+      for (var i = 0; i < hist.length; i++) {
+        if (hist[i] && String(hist[i].id) === String(item.id)) { ri = i; break; }
+      }
+      if (ri >= 0) {
+        rewindQueue = hist.slice(0, ri).reverse().concat([cur]);
+        hist = hist.slice(ri + 1);
+      } else {
+        hist.unshift(cur);
+        if (hist.length > HIST_MAX) hist.length = HIST_MAX;
+        rewindQueue.length = 0; // a normal forward change clears the re-queue
+      }
       storeSet(HIST_KEY, JSON.stringify(hist));
     }
     storeSet(CUR_KEY, JSON.stringify(item));
@@ -553,7 +576,10 @@
     if (!queueBox) return;
     while (queueBox.firstChild) queueBox.removeChild(queueBox.firstChild);
     var t = playerState && playerState.item;
-    if (!t || !t.name) return; // idle: no current track -> no section at all
+    if (!t || !t.name) {
+      rewindQueue.length = 0; // idle: any re-queued tracks are gone with it
+      return; // no current track -> no section at all
+    }
     var items = queueCache || [];
 
     var sec = el("div", "np-queue");
@@ -594,13 +620,26 @@
     // the current track, highlighted (task 116) - between the history and
     // the up-next list, so it sits in the queue display, not just the card.
     sec.appendChild(queueRow(t, "now"));
-    // upcoming songs.
+    // upcoming songs. A rewind (task 119) prepends the tracks it sent back,
+    // in order, unless the real queue already contains them (Spotify may
+    // re-queue the skipped tracks itself after a previous play).
     sec.appendChild(el("div", "np-queue-h", "Up next"));
-    if (items.length) {
-      var n = Math.min(items.length, QUEUE_MAX_ROWS);
-      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
-      if (items.length > n) {
-        sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
+    var requeued = [];
+    for (var r = 0; r < rewindQueue.length; r++) {
+      var rq = rewindQueue[r];
+      if (!rq || !rq.name) continue;
+      var inQ = false;
+      for (var s = 0; s < items.length; s++) {
+        if (items[s] && String(items[s].id) === String(rq.id)) { inQ = true; break; }
+      }
+      if (!inQ) requeued.push(rq);
+    }
+    var shown = requeued.concat(items);
+    if (shown.length) {
+      var n = Math.min(shown.length, QUEUE_MAX_ROWS);
+      for (var i = 0; i < n; i++) sec.appendChild(queueRow(shown[i], ""));
+      if (shown.length > n) {
+        sec.appendChild(el("div", "np-queue-empty", "+" + (shown.length - n) + " more"));
       }
     } else {
       sec.appendChild(el("div", "np-queue-empty", "Nothing queued"));
@@ -1175,6 +1214,7 @@
       triggerQueue: triggerQueue,
       renderQueue: renderQueue,
       noteTrackChange: noteTrackChange,
+      rewindQueue: function () { return rewindQueue; },
       queueCache: function () { return queueCache; },
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY,
         CUR: CUR_KEY, HIST: HIST_KEY, HIST_OPEN: HIST_OPEN_KEY },
