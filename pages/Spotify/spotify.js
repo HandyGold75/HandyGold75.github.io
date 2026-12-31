@@ -39,7 +39,8 @@
   // re-authorize the user.
   var SCOPES = [
     "user-read-playback-state",    // read current track / device (display)
-    "user-modify-playback-state"   // play / pause / next / previous (controls)
+    "user-modify-playback-state",  // play / pause / next / previous (controls)
+    "user-read-recently-played"    // recently-played history (task 117 rework)
   ];
   var AUTHORIZE_URL = "https://accounts.spotify.com/authorize";
   var TOKEN_URL = "https://accounts.spotify.com/api/token";
@@ -50,17 +51,24 @@
   // playing - handled as an idle state, never an error.
   var PLAYER_URL = "https://api.spotify.com/v1/me/player";
   // The up-next queue comes from the matching endpoint (same read scope as
-  // the player state). The Web API has no "previous track" - that one is
-  // tracked locally (see noteTrackChange, task 115).
+  // the player state). The "history" (previous tracks) is the real recently
+  // played feed (see RECENT_URL) - the same data the desktop app shows -
+  // rather than something tracked locally (task 117 rework, task 119).
   var QUEUE_URL = "https://api.spotify.com/v1/me/player/queue";
+  // Recently played tracks (task 117 rework): the authoritative previous-track
+  // history, the same feed the desktop app shows. Needs user-read-recently-
+  // played. Items are PlayHistoryObject { track, played_at, context }; we use
+  // only the latest few (HIST_MAX) that aren't the current track.
+  var RECENT_URL = "https://api.spotify.com/v1/me/player/recently-played";
 
   // localStorage keys (hg75_ prefix, try/catch wrapped like everywhere else)
   var TOKEN_KEY = "hg75_spotify_token";       // JSON {access, refresh, expires}
   var PROFILE_KEY = "hg75_spotify_profile";   // JSON {name, avatar, product}
   var PENDING_KEY = "hg75_spotify_pkce";      // JSON {verifier, state} while authorizing
   var POLL_KEY = "hg75_spotify_poll";         // the user's poll interval, "1".."10" (s)
-  var CUR_KEY = "hg75_spotify_cur";          // last item seen (JSON) - task 115
-  var HIST_KEY = "hg75_spotify_hist";        // up to 3 previous items (JSON list) - task 117
+  // The previous-track history now comes from the recently-played API, so the
+  // local CUR_KEY/HIST_KEY storage is gone. Only the section open/closed choice
+  // is still persisted (task 117 rework).
   var HIST_OPEN_KEY = "hg75_spotify_hist_open"; // history section shown? "0"/"1" - task 117
 
   var api = null; // dev/test seam, assigned at the bottom (window.__spotify)
@@ -269,7 +277,6 @@
 
   function renderPlayer(state) {
     playerState = state;
-    noteTrackChange(state && state.item); // previous-track tracking (task 115)
     if (!playerBox) return;
     while (playerBox.firstChild) playerBox.removeChild(playerBox.firstChild);
     // /me/player shape (Web API "Get Playback State", CurrentlyPlayingContext
@@ -478,17 +485,22 @@
     }, delay);
   }
 
-  // ---- up-next queue + previous track (task 115) ----
+  // ---- up-next queue + previous track (task 115, rework 117) ----
   // Upcoming songs: GET /me/player/queue -> { currently_playing, queue: [] }.
-  // The "previous track" is NOT in the Web API - it is tracked locally: every
-  // successful render remembers the item it showed; when the playing item
-  // changes, the old one is saved (CUR_KEY -> PREV_KEY) so it survives a
-  // reload. The queue is refetched after every successful player poll, so a
-  // skip/next updates the display without waiting for the next interval tick.
+  // The "previous tracks" (history) are the REAL recently-played feed -
+  // GET /me/player/recently-played, the same data the desktop app shows - so
+  // nothing is tracked locally and nothing is ever re-queued by the page:
+  // when "previous" is pressed anywhere, Spotify itself re-queues the
+  // skipped tracks, and the display just mirrors the real queue. Both are
+  // refetched after every successful player poll, so a skip/next updates the
+  // display without waiting for the next interval tick.
   var QUEUE_MAX_ROWS = 10;      // a long queue would bloat the widget
+  var HIST_MAX = 3;             // how many previously played tracks to keep
   var queueBox = null;          // the .np-queuebox div (renderQueue paints it)
   var queueCache = null;        // last queue array (stale until the next fetch)
   var queueTimer = null;        // in-flight fetchQueue promise (null = idle)
+  var recCache = null;          // last recently-played track array (or null)
+  var recTimer = null;          // in-flight fetchRecent promise (null = idle)
 
   // wire the queue section into the widget (called from render() when connected).
   // The queue is NOT fetched here: the first SUCCESSFUL player poll triggers
@@ -498,14 +510,21 @@
     queueBox = q;
   }
 
-  // Refetch, one at a time. Errors are swallowed here on purpose: the player
-  // poll owns the session decision (401 -> refresh -> "Connect again"), and a
-  // failed queue fetch just keeps the last display - the next poll retries.
+  // Refetch the queue and the recently-played history together (task 117
+  // rework): both are re-read after every successful player poll. One at a
+  // time. Errors are swallowed here on purpose: the player poll owns the
+  // session decision (401 -> refresh -> "Connect again"), and a failed
+  // sub-fetch just keeps the last display - the next poll retries.
   function triggerQueue() {
     if (!playerBox || !loadToken() || queueTimer) return;
     queueTimer = fetchQueue().then(function () {
       queueTimer = null;
-      if (queueBox) renderQueue();
+      if (!queueBox) return null;
+      return fetchRecent().then(function () {
+        if (queueBox) renderQueue(); // both fresh -> render once
+      }).catch(function () {
+        if (queueBox) renderQueue(); // history failed: keep the last, still show the queue
+      });
     }).catch(function () {
       queueTimer = null; // transient: keep the display, next poll retries
     });
@@ -529,71 +548,67 @@
     });
   }
 
-  // Previous-track tracking: the item the last render showed is stored in
-  // CUR_KEY (and so is every new song). When the playing item changes, the
-  // old item is pushed into the history list (HIST_KEY, newest first, capped
-  // at HIST_MAX) so it survives a reload (task 117). Idle renders (no item)
-  // change nothing, so a pause keeps the history.
-  var HIST_MAX = 3;           // how many previously played tracks to keep
-  // Rewind tracking (task 119): the tracks a previous-song play sent back to
-  // the up-next display. The Web API has no "re-queue" endpoint, so when a
-  // previously played track is detected as now playing (previous button on
-  // this page, or selected outside the webpage), the tracks played AFTER it
-  // plus the one it replaced are shown again at the front of the up-next
-  // list (deduped against the real queue, which Spotify may have re-queued
-  // itself) - visually the queue item goes back to the now-playing section.
-  // Cleared on the next normal (forward) track change and on idle.
-  var rewindQueue = [];
-  function noteTrackChange(item) {
-    if (!item || !item.id) return;
-    var cur = loadJson(CUR_KEY);
-    if (cur && cur.id && String(cur.id) === String(item.id)) return; // same song
-    var hist = loadJson(HIST_KEY);
-    if (!Array.isArray(hist)) hist = [];
-    if (cur && cur.name) {
-      // REWIND (task 119): the new item is one of the previously played
-      // tracks. It leaves the history, and the newer entries (the tracks
-      // played after it, oldest first) plus the track it replaces go back to
-      // the front of the up-next display.
-      var ri = -1;
-      for (var i = 0; i < hist.length; i++) {
-        if (hist[i] && String(hist[i].id) === String(item.id)) { ri = i; break; }
+  // Recently played: the previous-track history (task 117 rework). Items are
+  // newest first; only track entries are kept, so the latest HIST_MAX non-
+  // current tracks are enough for the display. Errors (401 -> refresh once
+  // like the player poll, 403 missing scope, 429 rate limit, network) are
+  // swallowed on purpose: a failed fetch keeps the last display and the next
+  // poll retries - the player poll owns the session decision.
+  function fetchRecent() {
+    return authedFetch(RECENT_URL + "?limit=" + HIST_MAX, {}, true).then(function (res) {
+      if (res.status === 204 || res.status === 404) {
+        recCache = []; // no active device -> nothing played yet
+        return null;
       }
-      if (ri >= 0) {
-        rewindQueue = hist.slice(0, ri).reverse().concat([cur]);
-        hist = hist.slice(ri + 1);
-      } else {
-        hist.unshift(cur);
-        if (hist.length > HIST_MAX) hist.length = HIST_MAX;
-        rewindQueue.length = 0; // a normal forward change clears the re-queue
-      }
-      storeSet(HIST_KEY, JSON.stringify(hist));
-    }
-    storeSet(CUR_KEY, JSON.stringify(item));
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok || !data) {
+          var e = new Error("Spotify recently-played failed (" + res.status + ")");
+          e.status = res.status;
+          throw e;
+        }
+        var out = [];
+        var items = data.items || [];
+        for (var i = 0; i < items.length; i++) {
+          var tr = items[i] && items[i].track;
+          if (tr && tr.id && tr.name) out.push(tr);
+        }
+        recCache = out;
+        return recCache;
+      });
+    });
+  }
+
+  // Refetch the recently-played history, one at a time (same single-flight
+  // pattern as the queue); errors are swallowed, the next poll retries.
+  function triggerRecent() {
+    if (!playerBox || !loadToken() || recTimer) return;
+    recTimer = fetchRecent().then(function () {
+      recTimer = null;
+      if (queueBox) renderQueue();
+    }).catch(function () {
+      recTimer = null; // transient / missing scope: keep the display
+    });
   }
 
   function renderQueue() {
     if (!queueBox) return;
     while (queueBox.firstChild) queueBox.removeChild(queueBox.firstChild);
     var t = playerState && playerState.item;
-    if (!t || !t.name) {
-      rewindQueue.length = 0; // idle: any re-queued tracks are gone with it
-      return; // no current track -> no section at all
-    }
+    if (!t || !t.name) return; // no current track -> no section at all
     var items = queueCache || [];
 
     var sec = el("div", "np-queue");
     // Layout (top to bottom, owner's order): history, current, upcoming.
-    // History (task 117): up to 3 previously played tracks (tracked locally -
-    // the Web API has no such endpoint), faded + collapsible, hidden by
-    // default; the user's choice persists. Entries identical to the current
-    // song are skipped (it is the highlighted row below). The history is
-    // displayed BOTTOM TO TOP: the 3rd-last track on top, the last played
-    // on the bottom (closest to the now row).
-    var hist = loadJson(HIST_KEY);
+    // History (task 117 rework): the 3 most recently played tracks from the
+    // recently-played API (recCache, newest first) - the same feed the desktop
+    // app shows. Faded + collapsible, hidden by default; the user's choice
+    // persists. Entries identical to the current song are skipped (it is the
+    // highlighted row below). Displayed BOTTOM TO TOP: the 3rd-last track on
+    // top, the last played on the bottom (closest to the now row).
+    var hist = recCache;
     if (!Array.isArray(hist)) hist = [];
     var histRows = [];
-    for (var j = 0; j < hist.length; j++) {
+    for (var j = 0; j < hist.length && histRows.length < HIST_MAX; j++) {
       var h = hist[j];
       if (h && h.name && String(h.id) !== String(t.id)) histRows.push(h);
     }
@@ -620,26 +635,16 @@
     // the current track, highlighted (task 116) - between the history and
     // the up-next list, so it sits in the queue display, not just the card.
     sec.appendChild(queueRow(t, "now"));
-    // upcoming songs. A rewind (task 119) prepends the tracks it sent back,
-    // in order, unless the real queue already contains them (Spotify may
-    // re-queue the skipped tracks itself after a previous play).
+    // upcoming songs: the REAL queue, rendered as-is (task 117 rework). The
+    // page never adds tracks to it - when "previous" is pressed anywhere,
+    // Spotify re-queues the skipped tracks itself, so the raw queue already
+    // reflects that and nothing can appear twice.
     sec.appendChild(el("div", "np-queue-h", "Up next"));
-    var requeued = [];
-    for (var r = 0; r < rewindQueue.length; r++) {
-      var rq = rewindQueue[r];
-      if (!rq || !rq.name) continue;
-      var inQ = false;
-      for (var s = 0; s < items.length; s++) {
-        if (items[s] && String(items[s].id) === String(rq.id)) { inQ = true; break; }
-      }
-      if (!inQ) requeued.push(rq);
-    }
-    var shown = requeued.concat(items);
-    if (shown.length) {
-      var n = Math.min(shown.length, QUEUE_MAX_ROWS);
-      for (var i = 0; i < n; i++) sec.appendChild(queueRow(shown[i], ""));
-      if (shown.length > n) {
-        sec.appendChild(el("div", "np-queue-empty", "+" + (shown.length - n) + " more"));
+    if (items.length) {
+      var n = Math.min(items.length, QUEUE_MAX_ROWS);
+      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
+      if (items.length > n) {
+        sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
       }
     } else {
       sec.appendChild(el("div", "np-queue-empty", "Nothing queued"));
@@ -1209,17 +1214,17 @@
       loadPollInterval: loadPollInterval,
       // proactive token refresh: task 108
       scheduleRefresh: scheduleRefresh,
-      // up-next queue + previous track: task 115
+      // up-next queue + previous track: task 115 / rework 117
       fetchQueue: fetchQueue,
       triggerQueue: triggerQueue,
+      fetchRecent: fetchRecent,
       renderQueue: renderQueue,
-      noteTrackChange: noteTrackChange,
-      rewindQueue: function () { return rewindQueue; },
       queueCache: function () { return queueCache; },
+      recCache: function () { return recCache; },
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY,
-        CUR: CUR_KEY, HIST: HIST_KEY, HIST_OPEN: HIST_OPEN_KEY },
+        HIST_OPEN: HIST_OPEN_KEY },
       config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL,
-        QUEUE_URL: QUEUE_URL, DEFAULT_POLL: DEFAULT_POLL }
+        QUEUE_URL: QUEUE_URL, RECENT_URL: RECENT_URL, DEFAULT_POLL: DEFAULT_POLL }
     };
     window.__spotify = api;
   }
