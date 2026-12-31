@@ -1239,6 +1239,10 @@ function sandbox(opts) {
     // rows sit directly below the toggle button (history is on top now)
     check("hist: rows below the toggle, on top of the section", qbox.byClass("np-queue")[0].children[0] === qbox.byClass("np-q-hh")[0] &&
       qbox.byClass("np-queue")[0].children[1] === qbox.byClass("np-q-hist")[0]);
+    // display is bottom-to-top: oldest (S2) on top, newest (S4) on the bottom
+    check("hist: displayed bottom-to-top (S2 top, S4 bottom)",
+      qbox.byClass("np-queue")[0].children[1].text().indexOf("S2") >= 0 &&
+      qbox.byClass("np-queue")[0].children[3].text().indexOf("S4") >= 0);
     // a second click closes it again
     qbox.byClass("np-q-hh")[0].click();
     check("hist: second click closes it again, state persisted as 0", s.storage.getItem(s.api.keys.HIST_OPEN) === "0" &&

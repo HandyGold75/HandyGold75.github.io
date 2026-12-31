@@ -561,7 +561,9 @@
     // History (task 117): up to 3 previously played tracks (tracked locally -
     // the Web API has no such endpoint), faded + collapsible, hidden by
     // default; the user's choice persists. Entries identical to the current
-    // song are skipped (it is the highlighted row below).
+    // song are skipped (it is the highlighted row below). The history is
+    // displayed BOTTOM TO TOP: the 3rd-last track on top, the last played
+    // on the bottom (closest to the now row).
     var hist = loadJson(HIST_KEY);
     if (!Array.isArray(hist)) hist = [];
     var histRows = [];
@@ -581,7 +583,10 @@
     sec.appendChild(histBtn);
     if (histOpen) {
       if (histRows.length) {
-        for (var k = 0; k < histRows.length; k++) sec.appendChild(queueRow(histRows[k], "hist"));
+        // bottom-to-top: oldest on top, newest (last played) on the bottom
+        for (var k = histRows.length - 1; k >= 0; k--) {
+          sec.appendChild(queueRow(histRows[k], "hist"));
+        }
       } else {
         sec.appendChild(el("div", "np-queue-empty", "No previous tracks yet"));
       }
