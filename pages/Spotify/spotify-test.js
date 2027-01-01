@@ -179,6 +179,8 @@ const TOKEN = "https://accounts.spotify.com/api/token";
 const ME = "https://api.spotify.com/v1/me";
 const PLAYER = "https://api.spotify.com/v1/me/player";
 const QUE = "https://api.spotify.com/v1/me/player/queue";
+// recently-played history (task 117 rework): the page fetches with ?limit=3
+const RECENT = "https://api.spotify.com/v1/me/player/recently-played?limit=3";
 
 // a queued track for the up-next tests (task 115)
 function qitem(name, artist) {
@@ -192,6 +194,15 @@ function qitem(name, artist) {
 // a GET /me/player/queue body (QueueObject)
 function queueResp(items) {
   return { currently_playing: trackState({}).item, queue: items };
+}
+
+// a GET /me/player/recently-played body (PagedObject of PlayHistoryObject):
+// { items: [ { track, played_at, context } ] }, newest first.
+function recentResp(tracks) {
+  return {
+    items: tracks.map((t) => ({ track: t, played_at: new Date().toISOString(), context: null })),
+    limit: tracks.length, total: tracks.length, href: "", next: null, cursors: null
+  };
 }
 
 // a realistic GET /me/player body (CurrentlyPlayingContextObject) for the
@@ -357,7 +368,7 @@ function sandbox(opts) {
     check("authorize: client_id = test", u.get("client_id") === "test");
     check("authorize: response_type=code", u.get("response_type") === "code");
     check("authorize: redirect_uri = page url", u.get("redirect_uri") === s.location.href);
-    check("authorize: scopes correct", u.get("scope") === "user-read-playback-state user-modify-playback-state");
+    check("authorize: scopes correct", u.get("scope") === "user-read-playback-state user-modify-playback-state user-read-recently-played");
     check("authorize: code_challenge present + S256", !!u.get("code_challenge") && u.get("code_challenge_method") === "S256");
     check("authorize: state present + matches pending", !!u.get("state") && pending && pending.state === u.get("state"));
     check("authorize: verifier stored, 43..128 chars, url-safe", pending && pending.verifier.length >= 43 && pending.verifier.length <= 128 && /^[A-Za-z0-9\-_]+$/.test(pending.verifier));
@@ -374,7 +385,8 @@ function sandbox(opts) {
       { status: 200, body: { access_token: "AT1", refresh_token: "RT1", expires_in: 3600 }, match: TOKEN },   // token exchange
       { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" }, match: ME },     // /v1/me (exchange callback)
       { status: 200, body: { display_name: "HandyGold75", product: "premium", id: "uid1" }, match: ME },     // /v1/me (render confirm)
-      { status: 200, body: trackState(), match: PLAYER }                                                            // /me/player (player poll)
+      { status: 200, body: trackState(), match: PLAYER },                                                          // /me/player (player poll)
+      { status: 200, body: recentResp([]), match: RECENT }                                                         // history (swallowed on 404)
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     // seed a pending PKCE state as startAuth would
@@ -1034,20 +1046,25 @@ function sandbox(opts) {
     check("queue: single press still drains to empty", s.api.seekQueue.length === 0);
   }
 
-  // ---- 26: up-next queue + previous track (task 115) - display ----
-  // GET /me/player/queue -> { currently_playing, queue: [] }; the previous
-  // track is tracked LOCALLY (no Web API endpoint for it) from the poll loop
-  // and shown dimmed with a "Last:" label above the upcoming list.
+  // ---- 26: up-next queue + history (task 115/116/117) - display ----
+  // GET /me/player/queue -> { currently_playing, queue: [] } is rendered as
+  // is; the current track is highlighted between the up-next list and the
+  // history (task 116), and the history (the 3 most recently played tracks
+  // from GET /me/player/recently-played - the same feed the desktop app
+  // shows) is faded + collapsible, hidden by default (task 117 rework).
   {
     fresh();
     const f = makeFetch();
     const A = qitem("Track A", "Artist A"), B = qitem("Track B", "Artist B");
+    const H = qitem("Old Song", "Old Artist");
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({}), match: PLAYER },                                          // poll 1 (initial)
       { status: 200, body: queueResp([A, B]), match: QUE },                                           // queue after poll 1
+      { status: 200, body: recentResp([H]), match: RECENT },                                          // history after poll 1
       { status: 200, body: trackState({}), match: PLAYER },                                           // poll 2 (driven below)
-      { status: 200, body: queueResp([A, B]), match: QUE }                                            // queue after poll 2
+      { status: 200, body: queueResp([A, B]), match: QUE },                                           // queue after poll 2
+      { status: 200, body: recentResp([H]), match: RECENT }                                           // history after poll 2
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
@@ -1055,68 +1072,91 @@ function sandbox(opts) {
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
     check("qdisp: queue box exists and was fetched from /me/player/queue", !!qbox && f.calls.some((c) => c.url === QUE));
-    // no previous track yet (first song of the session): header + 2 upcoming rows
+    // no history yet (first song of the session): 2 upcoming + the now row,
+    // and the History toggle is closed by default (task 117)
     const rows = qbox.byClass("np-q-row");
-    check("qdisp: 2 upcoming rows, no previous row yet", rows.length === 2 && qbox.byClass("np-q-last").length === 0);
-    check("qdisp: upcoming titles in order (A then B)", rows[0] && rows[1] &&
-      rows[0].text().indexOf("Track A") >= 0 && rows[1].text().indexOf("Track B") >= 0);
-    check("qdisp: artist rendered under the title", rows[0].byClass("np-q-artist").length === 1 &&
-      rows[0].byClass("np-q-artist")[0].textContent === "Artist A");
-    check("qdisp: thumbnail loaded from the album images", rows[0].byClass("np-q-thumb").length === 1 &&
-      rows[0].byClass("np-q-thumb")[0].src === "https://i.s.example/q.jpg");
-    // the first poll already triggered the first queue fetch
+    check("qdisp: 2 upcoming + 1 now row, history closed by default", rows.length === 3 &&
+      qbox.byClass("np-q-hist").length === 0 && qbox.byClass("np-q-hh").length === 1 &&
+      qbox.byClass("np-q-hh")[0].text().indexOf("\u25BC") >= 0);
+    // the upcoming rows follow the now row (history closed): rows[1] = A, rows[2] = B
+    check("qdisp: upcoming titles in order (A then B)", rows[1] && rows[2] &&
+      rows[1].text().indexOf("Track A") >= 0 && rows[2].text().indexOf("Track B") >= 0);
+    check("qdisp: artist rendered under the title", rows[1].byClass("np-q-artist").length === 1 &&
+      rows[1].byClass("np-q-artist")[0].textContent === "Artist A");
+    check("qdisp: thumbnail loaded from the album images", rows[1].byClass("np-q-thumb").length === 1 &&
+      rows[1].byClass("np-q-thumb")[0].src === "https://i.s.example/q.jpg");
+    // the current track: highlighted "Now:" row between the history and
+    // the up-next list (task 116); history is closed here, so it is the
+    // first row (the upcoming rows follow it)
+    const nowRow = qbox.byClass("np-q-now")[0];
+    check("qdisp: current row highlighted with a Now: label", !!nowRow &&
+      nowRow.byClass("np-q-label").length === 1 && nowRow.byClass("np-q-label")[0].textContent === "Now:");
+    check("qdisp: now row shows the current song and sits before the upcoming rows",
+      nowRow.text().indexOf("Stairway To Heaven") >= 0 && rows[0] === nowRow);
+    // the first poll already triggered the first queue + history fetch
     check("qdisp: queue fetched once after the first successful poll", f.calls.filter((c) => c.url === QUE).length === 1);
+    check("qdisp: history fetched from /me/player/recently-played after the first poll", f.calls.filter((c) => c.url === RECENT).length === 1);
     // drive a second poll: it re-fetches the queue (skip/next support)
     s.api.fetchPlayerState();
     await ticks();
     check("qdisp: queue re-fetched after the next successful poll (2 total)", f.calls.filter((c) => c.url === QUE).length === 2);
-    // the "previous" row appears once the tracker has saved an older song
-    s.storage.setItem(s.api.keys.PREV, JSON.stringify({ id: "Track A", name: "Track A", artists: [{ name: "Artist A" }], album: { name: "a", images: [] } }));
+    check("qdisp: history re-fetched on the next poll too (2 total)", f.calls.filter((c) => c.url === RECENT).length === 2);
+    // history appears once the feed has an entry and the user opens the
+    // section (task 117)
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
     s.api.renderQueue();
-    const last = qbox.byClass("np-q-last");
-    check("qdisp: previous row shows the last item, dimmed + labeled", last.length === 1 &&
-      last[0].byClass("np-q-lastlabel").length === 1 && last[0].byClass("np-q-lastlabel")[0].textContent === "Last:");
-    check("qdisp: previous row sits above the upcoming rows", qbox.byClass("np-queue")[0].children[1].byClass("np-q-lastlabel").length === 1);
-    check("qdisp: upcoming rows are untouched by the previous row", qbox.byClass("np-q-row").length === 3);
+    const hist = qbox.byClass("np-q-hist");
+    check("qdisp: history row shows the previously played item when opened", hist.length === 1 && hist[0].text().indexOf("Old Song") >= 0);
+    // section children: [histBtn, hist, now, Up next, A, B] - history on top
+    // renderQueue rebuilt the section above, so re-fetch the now row fresh
+    check("qdisp: history on top, current in the middle, upcoming at the bottom",
+      qbox.byClass("np-queue")[0].children[0] === qbox.byClass("np-q-hh")[0] &&
+      qbox.byClass("np-queue")[0].children[1] === hist[0] &&
+      qbox.byClass("np-queue")[0].children[2] === qbox.byClass("np-q-now")[0] &&
+      qbox.byClass("np-queue")[0].children[3].textContent === "Up next");
+    check("qdisp: 4 rows total (1 history + now + 2 upcoming)", qbox.byClass("np-q-row").length === 4);
   }
 
-  // ---- 27: previous-track tracking (task 115) - track change across polls ----
-  // The poll loop notices the item changed: the old song is saved as "the one
-  // that played before" (persisted in localStorage, so it survives reloads).
+  // ---- 27: recently-played history (task 117 rework) - comes from the API ----
+  // The "previous tracks" are read from GET /me/player/recently-played (the
+  // same feed the desktop app shows), not tracked locally: the 3 most recent
+  // non-current tracks are shown, re-fetched on each poll, bottom-to-top.
   {
     fresh();
     const f = makeFetch();
-    const newSong = Object.assign({}, trackState({}).item, { id: "NEW", name: "New Song", artists: [{ name: "New Band" }] });
+    const cur = trackState({}).item; // id "stairway" - the current song
+    const H1 = qitem("Played One", "A1"), H2 = qitem("Played Two", "A2"), H3 = qitem("Played Three", "A3");
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({}), match: PLAYER },                                             // poll 1: Stairway
       { status: 200, body: queueResp([]), match: QUE },                                                  // queue 1 (empty)
-      { status: 200, body: trackState({ item: newSong }), match: PLAYER },                                // poll 2: New Song
-      { status: 200, body: queueResp([]), match: QUE }                                                   // queue 2
+      { status: 200, body: recentResp([cur, H1, H2, H3]), match: RECENT },                              // history 1: newest first, incl. current
+      { status: 200, body: trackState({}), match: PLAYER },                                             // poll 2 (driven below)
+      { status: 200, body: queueResp([]), match: QUE },                                                  // queue 2
+      { status: 200, body: recentResp([H1, H2, H3]), match: RECENT }                                     // history 2: updated feed
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
-    // after poll 1: current is saved, no previous yet
-    check("prevtrack: first song saved as current", s.storage.getItem(s.api.keys.CUR) &&
-      JSON.parse(s.storage.getItem(s.api.keys.CUR)).id === "stairway" && !s.storage.getItem(s.api.keys.PREV));
-    // drive poll 2 (the next song): the old song becomes "the one played before"
+    // history is read from the API (and nothing is stored locally); the raw
+    // feed is cached as returned (current included - it is filtered at display)
+    check("histtrack: fetched from /me/player/recently-played", f.calls.some((c) => c.url === RECENT));
+    check("histtrack: the recently-played feed is cached", s.api.recCache().length === 4);
+    // drive poll 2: the feed is re-read
     s.api.fetchPlayerState();
     await ticks();
-    const prevRow = s.storage.getItem(s.api.keys.PREV);
-    check("prevtrack: track change saves the old song as previous",
-      prevRow && JSON.parse(prevRow).name === "Stairway To Heaven");
-    check("prevtrack: current updated to the new song", JSON.parse(s.storage.getItem(s.api.keys.CUR)).name === "New Song");
-    // the queue display now shows the old song as the dimmed "Last:" row
+    check("histtrack: history re-fetched on the next poll", f.calls.filter((c) => c.url === RECENT).length === 2);
+    // open the section: the 3 most recent NON-current tracks, bottom-to-top
     const qbox = widget.byClass("np-queuebox")[0];
-    const last = qbox.byClass("np-q-last");
-    check("prevtrack: display shows the previous track with a Last: label",
-      last.length === 1 && last[0].text().indexOf("Stairway To Heaven") >= 0 && last[0].byClass("np-q-lastlabel").length === 1);
-    // the same song polled again does NOT overwrite the previous (no change)
-    const before = s.storage.getItem(s.api.keys.PREV);
-    s.api.renderPlayer(trackState({ item: newSong }));
-    check("prevtrack: same-song poll keeps the previous row unchanged", s.storage.getItem(s.api.keys.PREV) === before);
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
+    s.api.renderQueue();
+    const hrow = qbox.byClass("np-q-hist");
+    check("histtrack: up to 3 previous tracks shown when history is open", hrow.length === 3);
+    check("histtrack: the (current) song is not repeated in the history", hrow[0].text().indexOf("New Song") < 0 && hrow.every((r) => r.text().indexOf("Stairway") < 0));
+    // the history shows the feed's tracks (not a locally tracked list)
+    check("histtrack: history rows come from the recently-played feed",
+      hrow.some((r) => r.text().indexOf("Played One") >= 0) && hrow.some((r) => r.text().indexOf("Played Three") >= 0));
   }
 
   // ---- 28: queue edge states (task 115) - empty queue + idle + cap ----
@@ -1135,7 +1175,9 @@ function sandbox(opts) {
     s.document._domReady();
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
-    check("qedge: long queue capped at 10 rows", qbox.byClass("np-q-row").length === 10);
+    // 10 upcoming (capped) + the highlighted now row = 11 rows
+    check("qedge: long queue capped at 10 upcoming rows (+ now row)", qbox.byClass("np-q-row").length === 11 &&
+      qbox.byClass("np-q-now").length === 1);
     check("qedge: overflow noted as +2 more", qbox.byClass("np-queue-empty").some((n) => n.textContent === "+2 more"));
   }
   {
@@ -1152,8 +1194,9 @@ function sandbox(opts) {
     s.document._domReady();
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
-    check("qedge: empty queue shows a muted 'Nothing queued' (no rows)",
-      qbox.byClass("np-q-row").length === 0 && qbox.byClass("np-queue-empty").some((n) => n.textContent === "Nothing queued"));
+    check("qedge: empty queue shows a muted 'Nothing queued' (only the now row)",
+      qbox.byClass("np-q-row").length === 1 && qbox.byClass("np-q-now").length === 1 &&
+      qbox.byClass("np-queue-empty").some((n) => n.textContent === "Nothing queued"));
   }
   {
     // idle (204, no device playing): no queue fetch, no section at all -
@@ -1181,6 +1224,101 @@ function sandbox(opts) {
     check("qedge: idle -> exactly one queue fetch in total (playing only)", f.calls.filter((c) => c.url === QUE).length === 1);
   }
 
+  // ---- 31: history (task 117 rework) - cap of 3, toggle persistence, skip current ----
+  // The feed is the recently-played API; the history shows at most the 3 most
+  // recent NON-current tracks, bottom-to-top, behind a persisted toggle.
+  {
+    fresh();
+    const f = makeFetch();
+    const cur = trackState({}).item; // id "stairway" - the current song
+    const S2 = qitem("S2", "A"), S3 = qitem("S3", "A"), S4 = qitem("S4", "A"), S9 = qitem("S9", "A");
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE },
+      { status: 200, body: recentResp([S4, S3, S2, cur]), match: RECENT }  // 3 non-current + the current, newest first
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const qbox = widget.byClass("np-queuebox")[0];
+    // cap: the feed has 4 tracks, one of which is the current song; the
+    // history shows the 3 most recent NON-current ones, newest first
+    check("hist: capped at 3 entries (current excluded)", s.api.recCache().length === 4 && qbox.byClass("np-q-hh").length === 1);
+    // toggle: closed by default; a click opens it and the choice persists
+    const hh = qbox.byClass("np-q-hh");
+    check("hist: toggle present, closed by default (down arrow)", hh.length === 1 &&
+      hh[0].text().indexOf("\u25BC") >= 0 && qbox.byClass("np-q-hist").length === 0);
+    hh[0].click();
+    check("hist: click opens the section, state persisted as 1", s.storage.getItem(s.api.keys.HIST_OPEN) === "1" &&
+      qbox.byClass("np-q-hist").length === 3);
+    // rows sit directly below the toggle button (history is on top now)
+    check("hist: rows below the toggle, on top of the section", qbox.byClass("np-queue")[0].children[0] === qbox.byClass("np-q-hh")[0] &&
+      qbox.byClass("np-queue")[0].children[1] === qbox.byClass("np-q-hist")[0]);
+    // display is bottom-to-top: oldest (S2) on top, newest (S4) on the bottom
+    check("hist: displayed bottom-to-top (S2 top, S4 bottom)",
+      qbox.byClass("np-queue")[0].children[1].text().indexOf("S2") >= 0 &&
+      qbox.byClass("np-queue")[0].children[3].text().indexOf("S4") >= 0);
+    // a second click closes it again
+    qbox.byClass("np-q-hh")[0].click();
+    check("hist: second click closes it again, state persisted as 0", s.storage.getItem(s.api.keys.HIST_OPEN) === "0" &&
+      qbox.byClass("np-q-hist").length === 0);
+    // an entry identical to the current song is skipped (it is the now row)
+    f.queue.push({ status: 200, body: recentResp([S9, cur]), match: RECENT });
+    s.api.fetchRecent();
+    await ticks();
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
+    s.api.renderQueue();
+    const hs = qbox.byClass("np-q-hist");
+    check("hist: current song is not repeated in the history", hs.length === 1 &&
+      hs[0].text().indexOf("S9") >= 0 && hs[0].text().indexOf("Stairway") < 0);
+  }
+
+  // ---- 32: previous-song display (task 117 rework, replaces 119) - when a
+  // previous track is played (previous pressed here or elsewhere, or picked
+  // outside the page), the page just renders the REAL queue as-is: Spotify
+  // re-queues the skipped tracks itself, so the queue endpoint already
+  // reflects it. The page never adds tracks, so nothing can appear twice.
+  {
+    fresh();
+    const f = makeFetch();
+    const B = qitem("TrackB", "Art"), C = qitem("TrackC", "Art"), D = qitem("TrackD", "Art");
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ item: D }), match: PLAYER },   // poll 1: D playing
+      { status: 200, body: queueResp([C]), match: QUE },               // queue: C up next
+      { status: 200, body: recentResp([C, D]), match: RECENT },        // history: c,d
+      { status: 200, body: trackState({ item: B }), match: PLAYER },   // poll 2: B playing (previous was pressed)
+      { status: 200, body: queueResp([C, D]), match: QUE },            // Spotify re-queued C + D itself
+      { status: 200, body: recentResp([C, D]), match: RECENT }         // history: still c,d
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    // the user presses PREVIOUS (here or in another client): next poll = B
+    s.api.fetchPlayerState();
+    await ticks();
+    const qbox = widget.byClass("np-queuebox")[0];
+    const nowRow = qbox.byClass("np-q-now")[0];
+    check("prevplay: B is the highlighted now row", !!nowRow && nowRow.text().indexOf("TrackB") >= 0);
+    // up next is the REAL queue (C, D) - the skipped tracks Spotify re-queued
+    // itself; the page added nothing, so nothing appears twice
+    const rows = qbox.byClass("np-q-row");
+    check("prevplay: up next shows the real queue (C then D)",
+      rows.length === 3 && rows[1].text().indexOf("TrackC") >= 0 && rows[2].text().indexOf("TrackD") >= 0);
+    check("prevplay: nothing duplicated in the up-next list",
+      rows.filter((r) => r.text().indexOf("TrackC") >= 0).length === 1 &&
+      rows.filter((r) => r.text().indexOf("TrackD") >= 0).length === 1);
+    // the history is the recently-played feed; the now track is not repeated
+    s.storage.setItem(s.api.keys.HIST_OPEN, "1");
+    s.api.renderQueue();
+    const histRows = qbox.byClass("np-q-hist");
+    check("prevplay: history shows the played feed (C, D), not the now track",
+      histRows.length === 2 && histRows.every((r) => r.text().indexOf("TrackB") < 0));
+  }
+
   // ---- 29: queue 401 retry (task 115) - same refresh-once path as the poll ----
   {
     fresh();
@@ -1203,6 +1341,60 @@ function sandbox(opts) {
       widget.byClass("np-queuebox")[0].byClass("np-q-title").some((n) => n.textContent === "Q1"));
     check("q401: no session-expiry UI (refresh succeeded)",
       !widget.children.some((c) => c.text().indexOf("session expired") >= 0));
+  }
+
+  // ---- 30: volume row - hidden when unsupported, synced to the device (task 118) ----
+  // /me/player's device object carries supports_volume + volume_percent:
+  // supports_volume:false -> the whole volume row is HIDDEN (setting the
+  // volume on such a device has no effect); a numeric volume_percent -> the
+  // bar syncs to the REAL device level (so +/- steps start from it).
+  {
+    // (a) device says supports_volume: false -> no volume row at all, but the
+    // rest of the controls (and the seek bar) stay
+    fresh();
+    const f = makeFetch();
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ device: { id: "d2", name: "Kitchen Sonos", is_active: true, supports_volume: false, volume_percent: 42 } }), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATV", refresh: "RTV", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    check("volhide: device supports_volume:false -> Volume down/up buttons gone",
+      !findCtrlBtn("Volume down") && !findCtrlBtn("Volume up"));
+    check("volhide: only the seek bar remains (no volume bar)", np.byClass("np-prog").length === 1);
+    check("volhide: transport row is untouched (play/next/shuffle still there)",
+      !!findCtrlBtn("Next track") && !!findCtrlBtn("Play") && !!findCtrlBtn("Shuffle: off"));
+  }
+  {
+    // (b) device reports volume_percent: 42 -> the bar syncs to 42.0% and the
+    // next step starts FROM the device value (up -> 52), not from a stale 100
+    fresh();
+    const f = makeFetch();
+    const dev = { id: "d3", name: "Living room TV", is_active: true, supports_volume: true, volume_percent: 42 };
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
+      { status: 200, body: trackState({ device: dev }), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE },
+      { status: 204, body: null, match: PLAYER + "/volume?volume_percent=52" },
+      { status: 200, body: trackState({ device: dev }), match: PLAYER },
+      { status: 200, body: queueResp([]), match: QUE }
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATV", refresh: "RTV", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    const np = widget.byClass("np-box")[0];
+    const volFill = np.byClass("np-prog")[1].children[0];
+    check("volsync: bar syncs to the device's volume_percent (42.0%, not 100.0%)",
+      volFill.style.width === "42.0%");
+    findCtrlBtn("Volume up").click();
+    await ticks();
+    check("volsync: volume up steps from the device value (42 -> 52)",
+      f.calls.some((c) => c.url === PLAYER + "/volume?volume_percent=52"));
   }
 
   // ---------------------------------------------------------------- summary

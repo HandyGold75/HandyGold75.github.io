@@ -39,7 +39,8 @@
   // re-authorize the user.
   var SCOPES = [
     "user-read-playback-state",    // read current track / device (display)
-    "user-modify-playback-state"   // play / pause / next / previous (controls)
+    "user-modify-playback-state",  // play / pause / next / previous (controls)
+    "user-read-recently-played"    // recently-played history (task 117 rework)
   ];
   var AUTHORIZE_URL = "https://accounts.spotify.com/authorize";
   var TOKEN_URL = "https://accounts.spotify.com/api/token";
@@ -50,17 +51,25 @@
   // playing - handled as an idle state, never an error.
   var PLAYER_URL = "https://api.spotify.com/v1/me/player";
   // The up-next queue comes from the matching endpoint (same read scope as
-  // the player state). The Web API has no "previous track" - that one is
-  // tracked locally (see noteTrackChange, task 115).
+  // the player state). The "history" (previous tracks) is the real recently
+  // played feed (see RECENT_URL) - the same data the desktop app shows -
+  // rather than something tracked locally (task 117 rework, task 119).
   var QUEUE_URL = "https://api.spotify.com/v1/me/player/queue";
+  // Recently played tracks (task 117 rework): the authoritative previous-track
+  // history, the same feed the desktop app shows. Needs user-read-recently-
+  // played. Items are PlayHistoryObject { track, played_at, context }; we use
+  // only the latest few (HIST_MAX) that aren't the current track.
+  var RECENT_URL = "https://api.spotify.com/v1/me/player/recently-played";
 
   // localStorage keys (hg75_ prefix, try/catch wrapped like everywhere else)
   var TOKEN_KEY = "hg75_spotify_token";       // JSON {access, refresh, expires}
   var PROFILE_KEY = "hg75_spotify_profile";   // JSON {name, avatar, product}
   var PENDING_KEY = "hg75_spotify_pkce";      // JSON {verifier, state} while authorizing
   var POLL_KEY = "hg75_spotify_poll";         // the user's poll interval, "1".."10" (s)
-  var PREV_KEY = "hg75_spotify_prev";        // last item played (JSON) - task 115
-  var CUR_KEY = "hg75_spotify_cur";          // last item seen (JSON) - task 115
+  // The previous-track history now comes from the recently-played API, so the
+  // local CUR_KEY/HIST_KEY storage is gone. Only the section open/closed choice
+  // is still persisted (task 117 rework).
+  var HIST_OPEN_KEY = "hg75_spotify_hist_open"; // history section shown? "0"/"1" - task 117
 
   var api = null; // dev/test seam, assigned at the bottom (window.__spotify)
 
@@ -268,7 +277,6 @@
 
   function renderPlayer(state) {
     playerState = state;
-    noteTrackChange(state && state.item); // previous-track tracking (task 115)
     if (!playerBox) return;
     while (playerBox.firstChild) playerBox.removeChild(playerBox.firstChild);
     // /me/player shape (Web API "Get Playback State", CurrentlyPlayingContext
@@ -477,17 +485,22 @@
     }, delay);
   }
 
-  // ---- up-next queue + previous track (task 115) ----
+  // ---- up-next queue + previous track (task 115, rework 117) ----
   // Upcoming songs: GET /me/player/queue -> { currently_playing, queue: [] }.
-  // The "previous track" is NOT in the Web API - it is tracked locally: every
-  // successful render remembers the item it showed; when the playing item
-  // changes, the old one is saved (CUR_KEY -> PREV_KEY) so it survives a
-  // reload. The queue is refetched after every successful player poll, so a
-  // skip/next updates the display without waiting for the next interval tick.
+  // The "previous tracks" (history) are the REAL recently-played feed -
+  // GET /me/player/recently-played, the same data the desktop app shows - so
+  // nothing is tracked locally and nothing is ever re-queued by the page:
+  // when "previous" is pressed anywhere, Spotify itself re-queues the
+  // skipped tracks, and the display just mirrors the real queue. Both are
+  // refetched after every successful player poll, so a skip/next updates the
+  // display without waiting for the next interval tick.
   var QUEUE_MAX_ROWS = 10;      // a long queue would bloat the widget
+  var HIST_MAX = 3;             // how many previously played tracks to keep
   var queueBox = null;          // the .np-queuebox div (renderQueue paints it)
   var queueCache = null;        // last queue array (stale until the next fetch)
   var queueTimer = null;        // in-flight fetchQueue promise (null = idle)
+  var recCache = null;          // last recently-played track array (or null)
+  var recTimer = null;          // in-flight fetchRecent promise (null = idle)
 
   // wire the queue section into the widget (called from render() when connected).
   // The queue is NOT fetched here: the first SUCCESSFUL player poll triggers
@@ -497,14 +510,21 @@
     queueBox = q;
   }
 
-  // Refetch, one at a time. Errors are swallowed here on purpose: the player
-  // poll owns the session decision (401 -> refresh -> "Connect again"), and a
-  // failed queue fetch just keeps the last display - the next poll retries.
+  // Refetch the queue and the recently-played history together (task 117
+  // rework): both are re-read after every successful player poll. One at a
+  // time. Errors are swallowed here on purpose: the player poll owns the
+  // session decision (401 -> refresh -> "Connect again"), and a failed
+  // sub-fetch just keeps the last display - the next poll retries.
   function triggerQueue() {
     if (!playerBox || !loadToken() || queueTimer) return;
     queueTimer = fetchQueue().then(function () {
       queueTimer = null;
-      if (queueBox) renderQueue();
+      if (!queueBox) return null;
+      return fetchRecent().then(function () {
+        if (queueBox) renderQueue(); // both fresh -> render once
+      }).catch(function () {
+        if (queueBox) renderQueue(); // history failed: keep the last, still show the queue
+      });
     }).catch(function () {
       queueTimer = null; // transient: keep the display, next poll retries
     });
@@ -528,36 +548,101 @@
     });
   }
 
-  // Previous-track tracking: the item the last render showed is stored in
-  // CUR_KEY (and so is every new song). When the playing item changes, the
-  // old item becomes "the one that played before" (CUR_KEY -> PREV_KEY).
-  // Idle renders (no item) change nothing, so a pause keeps the last row.
-  function noteTrackChange(item) {
-    if (!item || !item.id) return;
-    var cur = loadJson(CUR_KEY);
-    if (cur && cur.id && String(cur.id) === String(item.id)) return; // same song
-    if (cur && cur.name) storeSet(PREV_KEY, JSON.stringify(cur));
-    storeSet(CUR_KEY, JSON.stringify(item));
+  // Recently played: the previous-track history (task 117 rework). Items are
+  // newest first; only track entries are kept, so the latest HIST_MAX non-
+  // current tracks are enough for the display. Errors (401 -> refresh once
+  // like the player poll, 403 missing scope, 429 rate limit, network) are
+  // swallowed on purpose: a failed fetch keeps the last display and the next
+  // poll retries - the player poll owns the session decision.
+  function fetchRecent() {
+    return authedFetch(RECENT_URL + "?limit=" + HIST_MAX, {}, true).then(function (res) {
+      if (res.status === 204 || res.status === 404) {
+        recCache = []; // no active device -> nothing played yet
+        return null;
+      }
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok || !data) {
+          var e = new Error("Spotify recently-played failed (" + res.status + ")");
+          e.status = res.status;
+          throw e;
+        }
+        var out = [];
+        var items = data.items || [];
+        for (var i = 0; i < items.length; i++) {
+          var tr = items[i] && items[i].track;
+          if (tr && tr.id && tr.name) out.push(tr);
+        }
+        recCache = out;
+        return recCache;
+      });
+    });
+  }
+
+  // Refetch the recently-played history, one at a time (same single-flight
+  // pattern as the queue); errors are swallowed, the next poll retries.
+  function triggerRecent() {
+    if (!playerBox || !loadToken() || recTimer) return;
+    recTimer = fetchRecent().then(function () {
+      recTimer = null;
+      if (queueBox) renderQueue();
+    }).catch(function () {
+      recTimer = null; // transient / missing scope: keep the display
+    });
   }
 
   function renderQueue() {
     if (!queueBox) return;
     while (queueBox.firstChild) queueBox.removeChild(queueBox.firstChild);
     var t = playerState && playerState.item;
-    if (!t || !t.name) return; // idle: no current track -> no section at all
+    if (!t || !t.name) return; // no current track -> no section at all
     var items = queueCache || [];
-    var prev = loadJson(PREV_KEY);
 
     var sec = el("div", "np-queue");
-    sec.appendChild(el("div", "np-queue-h", "Up next"));
-    // the track played before the current one (tracked locally - the Web API
-    // has no "previous track" endpoint). Dimmed, above the upcoming list.
-    if (prev && prev.name && String(prev.id) !== String(t.id)) {
-      sec.appendChild(queueRow(prev, true));
+    // Layout (top to bottom, owner's order): history, current, upcoming.
+    // History (task 117 rework): the 3 most recently played tracks from the
+    // recently-played API (recCache, newest first) - the same feed the desktop
+    // app shows. Faded + collapsible, hidden by default; the user's choice
+    // persists. Entries identical to the current song are skipped (it is the
+    // highlighted row below). Displayed BOTTOM TO TOP: the 3rd-last track on
+    // top, the last played on the bottom (closest to the now row).
+    var hist = recCache;
+    if (!Array.isArray(hist)) hist = [];
+    var histRows = [];
+    for (var j = 0; j < hist.length && histRows.length < HIST_MAX; j++) {
+      var h = hist[j];
+      if (h && h.name && String(h.id) !== String(t.id)) histRows.push(h);
     }
+    var histOpen = storeGet(HIST_OPEN_KEY) === "1";
+    var histBtn = el("button", "np-q-hh", (histOpen ? "\u25B2 " : "\u25BC ") + "History");
+    histBtn.type = "button";
+    histBtn.title = "Show/hide previously played tracks";
+    histBtn.setAttribute("aria-expanded", String(histOpen));
+    histBtn.addEventListener("click", function () {
+      storeSet(HIST_OPEN_KEY, histOpen ? "0" : "1");
+      renderQueue();
+    });
+    sec.appendChild(histBtn);
+    if (histOpen) {
+      if (histRows.length) {
+        // bottom-to-top: oldest on top, newest (last played) on the bottom
+        for (var k = histRows.length - 1; k >= 0; k--) {
+          sec.appendChild(queueRow(histRows[k], "hist"));
+        }
+      } else {
+        sec.appendChild(el("div", "np-queue-empty", "No previous tracks yet"));
+      }
+    }
+    // the current track, highlighted (task 116) - between the history and
+    // the up-next list, so it sits in the queue display, not just the card.
+    sec.appendChild(queueRow(t, "now"));
+    // upcoming songs: the REAL queue, rendered as-is (task 117 rework). The
+    // page never adds tracks to it - when "previous" is pressed anywhere,
+    // Spotify re-queues the skipped tracks itself, so the raw queue already
+    // reflects that and nothing can appear twice.
+    sec.appendChild(el("div", "np-queue-h", "Up next"));
     if (items.length) {
       var n = Math.min(items.length, QUEUE_MAX_ROWS);
-      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], false));
+      for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
       if (items.length > n) {
         sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
       }
@@ -567,11 +652,12 @@
     queueBox.appendChild(sec);
   }
 
-  // one row: [thumbnail] title / artist; the previous row gets a "Last:"
-  // label and is dimmed (.np-q-last).
-  function queueRow(item, isLast) {
-    var row = el("div", "np-q-row" + (isLast ? " np-q-last" : ""));
-    if (isLast) row.appendChild(el("span", "np-q-lastlabel", "Last:"));
+  // one row: [thumbnail] title / artist. kind: "" upcoming, "now" the
+  // highlighted current track (task 116), "hist" a previous one (faded).
+  function queueRow(item, kind) {
+    var cls = kind === "now" ? " np-q-now" : (kind === "hist" ? " np-q-hist" : "");
+    var row = el("div", "np-q-row" + cls);
+    if (kind === "now") row.appendChild(el("span", "np-q-label", "Now:"));
     var url = pickImage(playerArtwork(item));
     if (url) {
       var img = document.createElement("img");
@@ -596,12 +682,15 @@
   //   /play  /pause  /next  /previous
   //   /position?position_ms=N     /volume?volume_percent=N (0..100)
   //   /shuffle?state=true|false   /repeat?state=off|context|track
-  // Volume is not reported by GET /me/player, so the volume bar tracks the
-  // last value we set (starts full). Buttons use the local icon set shipped
-  // in docs/assets/Spotify/; everything is rebuilt on each poll so the
+  // The volume bar's truth is the DEVICE (task 118): /me/player reports
+  // device.volume_percent + device.supports_volume, so the bar syncs to the
+  // real device level when one is reported, and the whole volume row is
+  // hidden when the device explicitly cannot be volume-controlled (setting
+  // it there has no effect). Buttons use the local icon set shipped in
+  // docs/assets/Spotify/; everything is rebuilt on each poll so the
   // icons/states always match the freshest state.
   var ICON_DIR = "../../docs/assets/Spotify/";
-  var playerVolume = 1;         // last volume set, 0..1 (see above)
+  var playerVolume = 1;         // 0..1; follows device.volume_percent when reported
 
   // a small icon button for the control rows (disabled = not clickable)
   function npBtn(icon, label, disabled, onClick) {
@@ -650,28 +739,37 @@
     r1.appendChild(rp);
     ctrl.appendChild(r1);
 
-    // volume: [-] [click the bar to set] [+]
-    var r2 = el("div", "np-row");
-    r2.appendChild(npBtn("VolumeDown", "Volume down", !active, function () {
-      actVolume(playerVolume - 0.1);
-    }));
-    var vbar = el("div", "np-prog" + (active ? "" : " np-disabled"));
-    var vfill = el("div", "np-fill");
-    vfill.style.width = (playerVolume * 100).toFixed(1) + "%";
-    vbar.appendChild(vfill);
-    if (active) {
-      vbar.title = "Set volume";
-      vbar.addEventListener("click", function (ev) {
-        var rect = vbar.getBoundingClientRect();
-        if (!rect || !rect.width) return;
-        actVolume(((ev.clientX || 0) - rect.left) / rect.width);
-      });
+    // volume row: [-] [click the bar to set] [+]. HIDDEN when the device
+    // says supports_volume: false (the row would be dead there, task 118);
+    // when the device reports a volume, the bar is synced to it, so the +/-
+    // steps and bar clicks start from the REAL level, not a stale local one.
+    var dev = state && state.device;
+    var volPct = (dev && typeof dev.volume_percent === "number" &&
+      dev.volume_percent >= 0 && dev.volume_percent <= 100) ? dev.volume_percent : null;
+    if (!(dev && dev.supports_volume === false)) {
+      if (volPct !== null) playerVolume = volPct / 100; // sync to the device
+      var r2 = el("div", "np-row");
+      r2.appendChild(npBtn("VolumeDown", "Volume down", !active, function () {
+        actVolume(playerVolume - 0.1);
+      }));
+      var vbar = el("div", "np-prog" + (active ? "" : " np-disabled"));
+      var vfill = el("div", "np-fill");
+      vfill.style.width = (playerVolume * 100).toFixed(1) + "%";
+      vbar.appendChild(vfill);
+      if (active) {
+        vbar.title = "Set volume";
+        vbar.addEventListener("click", function (ev) {
+          var rect = vbar.getBoundingClientRect();
+          if (!rect || !rect.width) return;
+          actVolume(((ev.clientX || 0) - rect.left) / rect.width);
+        });
+      }
+      r2.appendChild(vbar);
+      r2.appendChild(npBtn("VolumeUp", "Volume up", !active, function () {
+        actVolume(playerVolume + 0.1);
+      }));
+      ctrl.appendChild(r2);
     }
-    r2.appendChild(vbar);
-    r2.appendChild(npBtn("VolumeUp", "Volume up", !active, function () {
-      actVolume(playerVolume + 0.1);
-    }));
-    ctrl.appendChild(r2);
 
     // poll-interval row: a fixed set of small 1..10 s options (task 111).
     // The picker is plain HTML and never rebuilt by the progress ticker,
@@ -1116,16 +1214,17 @@
       loadPollInterval: loadPollInterval,
       // proactive token refresh: task 108
       scheduleRefresh: scheduleRefresh,
-      // up-next queue + previous track: task 115
+      // up-next queue + previous track: task 115 / rework 117
       fetchQueue: fetchQueue,
       triggerQueue: triggerQueue,
+      fetchRecent: fetchRecent,
       renderQueue: renderQueue,
-      noteTrackChange: noteTrackChange,
       queueCache: function () { return queueCache; },
+      recCache: function () { return recCache; },
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY,
-        PREV: PREV_KEY, CUR: CUR_KEY },
+        HIST_OPEN: HIST_OPEN_KEY },
       config: { CLIENT_ID: CLIENT_ID, SCOPES: SCOPES, PLAYER_URL: PLAYER_URL,
-        QUEUE_URL: QUEUE_URL, DEFAULT_POLL: DEFAULT_POLL }
+        QUEUE_URL: QUEUE_URL, RECENT_URL: RECENT_URL, DEFAULT_POLL: DEFAULT_POLL }
     };
     window.__spotify = api;
   }
