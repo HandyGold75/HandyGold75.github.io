@@ -178,7 +178,9 @@ function makeFetch() {
 const TOKEN = "https://accounts.spotify.com/api/token";
 const ME = "https://api.spotify.com/v1/me";
 const PLAYER = "https://api.spotify.com/v1/me/player";
-const QUE = "https://api.spotify.com/v1/me/player/queue";
+// task 122: the page fetches the API's default batch (?limit=20) so a long
+// queue can show "+N more" and load more on click
+const QUE = "https://api.spotify.com/v1/me/player/queue?limit=20";
 // recently-played history (task 117 rework): the page fetches with ?limit=3
 const RECENT = "https://api.spotify.com/v1/me/player/recently-played?limit=3";
 
@@ -1113,8 +1115,13 @@ function sandbox(opts) {
       qbox.byClass("np-queue")[0].children[0] === qbox.byClass("np-q-hh")[0] &&
       qbox.byClass("np-queue")[0].children[1] === hist[0] &&
       qbox.byClass("np-queue")[0].children[2] === qbox.byClass("np-q-now")[0] &&
-      qbox.byClass("np-queue")[0].children[3].textContent === "Up next");
+      qbox.byClass("np-queue")[0].children[3].text().indexOf("Track A") >= 0);
     check("qdisp: 4 rows total (1 history + now + 2 upcoming)", qbox.byClass("np-q-row").length === 4);
+    // task 121: the "Up next" header is gone - the highlighted now row and
+    // the rows after it read as the queue on their own
+    check("qdisp (task 121): no 'Up next' header rendered",
+      qbox.byClass("np-queue-h").length === 0 &&
+      !qbox.children.some((n) => n.text && n.text().indexOf("Up next") >= 0));
   }
 
   // ---- 27: recently-played history (task 117 rework) - comes from the API ----
@@ -1159,26 +1166,32 @@ function sandbox(opts) {
       hrow.some((r) => r.text().indexOf("Played One") >= 0) && hrow.some((r) => r.text().indexOf("Played Three") >= 0));
   }
 
-  // ---- 28: queue edge states (task 115) - empty queue + idle + cap ----
+  // ---- 28: queue edge states (task 115/122) - empty queue + idle + cap ----
   {
     fresh();
     const f = makeFetch();
     const items = [];
-    for (let i = 1; i <= 12; i++) items.push(qitem("T" + i, "Art")); // 12 -> cap 10 + "+2 more"
+    for (let i = 1; i <= 12; i++) items.push(qitem("T" + i, "Art")); // 12 rows
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({}), match: PLAYER },                 // poll 1
-      { status: 200, body: queueResp(items), match: QUE }                   // 12 upcoming
+      { status: 200, body: queueResp(items), match: QUE }                   // 12 upcoming (short batch)
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
-    // 10 upcoming (capped) + the highlighted now row = 11 rows
-    check("qedge: long queue capped at 10 upcoming rows (+ now row)", qbox.byClass("np-q-row").length === 11 &&
-      qbox.byClass("np-q-now").length === 1);
-    check("qedge: overflow noted as +2 more", qbox.byClass("np-queue-empty").some((n) => n.textContent === "+2 more"));
+    // task 122: a SHORT batch (< the 20-row fetch) is the whole queue - the
+    // QueueObject carries no total and nothing is left to load, so ALL 12
+    // rows are shown (no 10-row cap) and NO "+N more" link is rendered.
+    // Only a FULL (20-row) batch caps the display at 10 + the clickable
+    // overflow line (covered in test 33).
+    check("qedge (task 122): short 12-row batch -> all 12 shown, no '+N more' link",
+      qbox.byClass("np-q-row").length === 13 &&
+      qbox.byClass("np-q-now").length === 1 &&
+      qbox.byClass("np-queue-more").length === 0 &&
+      !qbox.children.some((n) => n.text && n.text().indexOf("more") >= 0));
   }
   {
     // empty queue (no explicit next songs): the section still renders, muted
@@ -1317,6 +1330,84 @@ function sandbox(opts) {
     const histRows = qbox.byClass("np-q-hist");
     check("prevplay: history shows the played feed (C, D), not the now track",
       histRows.length === 2 && histRows.every((r) => r.text().indexOf("TrackB") < 0));
+  }
+
+  // ---- 33: bottom bar layout (task 121) + clickable "+N more" (task 122) ----
+  // 121: the page is now  [player][queue][bottom] with bottom =
+  //      [Disconnect (left)] ... [avatar + username (right)]; no profile row
+  //      up top, no "Up next" header, no "Connected as ..." wrapper text.
+  // 122: a FULL queue batch (20 rows = the API default the page fetches)
+  //      shows "+10 more"; clicking it re-reads the batch and re-renders:
+  //      a full batch -> smaller "+N" (still clickable), a short batch ->
+  //      the whole queue shown and the link gone.
+  {
+    fresh();
+    const f = makeFetch();
+    const many = [];
+    for (let i = 1; i <= 20; i++) many.push(qitem("Q" + i, "Art"));   // a FULL batch
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium", images: [{ url: "https://i.s.example/u.jpg" }] }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                              // poll 1
+      { status: 200, body: queueResp(many), match: QUE },                                // full batch (20)
+      { status: 200, body: queueResp(many), match: QUE },                                // click 1: still full
+      { status: 200, body: queueResp(many.slice(0, 5)), match: QUE }                    // click 2: short -> done
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    // ---- task 121: bottom bar layout ----
+    const bottom = widget.byClass("spotify-bottom")[0];
+    check("layout: bottom bar rendered at the end of the widget (after the queue box)",
+      !!bottom && widget.children[widget.children.length - 1] === bottom);
+    check("layout: bottom bar = [settings left, profile right]",
+      bottom.children.length === 2 && bottom.children[0].className.indexOf("spotify-actions") >= 0 &&
+      bottom.children[1].className.indexOf("spotify-user") >= 0);
+    check("layout: disconnect button sits on the settings (left) side",
+      !!findBtn((c) => c.textContent === "Disconnect") &&
+      bottom.children[0].children.some((c) => c.type === "button" && c.textContent === "Disconnect"));
+    // no profile row up top anymore
+    check("layout: no profile row above the now-playing box (it is in the bottom bar)",
+      widget.children.indexOf(widget.byClass("np-box")[0]) === 0 &&
+      !widget.children.slice(0, widget.children.indexOf(widget.byClass("np-box")[0])).some((c) => c.byClass && c.byClass("spotify-user").length));
+    // the profile: avatar + the BARE username (no "Connected as" wrapper, no product)
+    const user = bottom.children[1];
+    check("layout: username is bare (no 'Connected as' text, no product note)",
+      user.byClass("spotify-username").length === 1 &&
+      user.byClass("spotify-username")[0].textContent === "HandyGold75" &&
+      user.text().indexOf("Connected as") < 0 && user.text().indexOf("premium") < 0);
+    check("layout: avatar image present in the profile column", user.children.some((c) => c.src && c.className.indexOf("spotify-avatar") >= 0));
+    // no "Up next" header anywhere
+    check("layout: no 'Up next' header in the queue section",
+      !widget.byClass("np-queuebox")[0].byClass("np-queue-h").length &&
+      !widget.byClass("np-queuebox")[0].children.some((n) => n.text && n.text().indexOf("Up next") >= 0));
+
+    // ---- task 122: "+N more" from a full batch ----
+    const qbox = widget.byClass("np-queuebox")[0];
+    check("more: full 20-row batch -> 10 capped rows + '+10 more' link",
+      qbox.byClass("np-q-row").length === 11 && qbox.byClass("np-queue-more").length === 1 &&
+      qbox.byClass("np-queue-more")[0].textContent === "+10 more" && qbox.byClass("np-queue-more")[0].type === "button");
+    // click 1: re-fetches (URL carries the limit), still a full batch -> the
+    // link stays with the same count (the API still reports a full page)
+    qbox.byClass("np-queue-more")[0].click();
+    await ticks();
+    check("more: click re-fetches the batch and stays clickable while it is full",
+      f.calls.filter((c) => c.url === QUE).length === 2 && qbox.byClass("np-queue-more").length === 1 &&
+      qbox.byClass("np-queue-more")[0].textContent === "+10 more");
+    // click 2: the batch comes back SHORT (5 rows) -> no overflow left: the
+    // whole queue is shown and the link disappears
+    qbox.byClass("np-queue-more")[0].click();
+    await ticks();
+    check("more: short batch (5 rows) -> all rows shown, no '+N more' left",
+      qbox.byClass("np-q-row").length === 6 && qbox.byClass("np-queue-more").length === 0 &&
+      f.calls.filter((c) => c.url === QUE).length === 3);
+    // a fresh full batch re-offers the link (state is re-derived from every
+    // fetch; fetchQueue updates the cache, renderQueue paints it - task 122)
+    f.queue.push({ status: 200, body: queueResp(many), match: QUE });
+    s.api.fetchQueue();
+    await ticks();
+    s.api.renderQueue();
+    check("more: a full batch again re-renders the '+10 more' link", qbox.byClass("np-queue-more").length === 1);
   }
 
   // ---- 29: queue 401 retry (task 115) - same refresh-once path as the poll ----

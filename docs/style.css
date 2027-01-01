@@ -473,15 +473,14 @@ body.anim-close #showhide img {
   color: #f77;
 }
 .spotify-user {
+  /* bottom-right profile (task 121): avatar on top, the bare username below
+     it - like the Links page icons (icon + centered label). No card: the old
+     background/border/padding are gone, only the small margins remain. */
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  gap: 6px;
   margin: 12px 0;
-  padding: 10px;
-  background: #191919;
-  border: 4px solid #111;
-  border-radius: 10px;
 }
 .spotify-user .spotify-avatar {
   width: 56px;
@@ -491,12 +490,27 @@ body.anim-close #showhide img {
   flex-shrink: 0;
 }
 .spotify-user .spotify-username {
-  color: #fbdf56; /* site yellow for the highlighted value, like the stats bars */
+  color: #fbdf56; /* site yellow, like the link labels under the icons */
   margin: 0;
-  text-align: left;
+  text-align: center;
+}
+.spotify-user-load {
+  /* the "loading profile" placeholder while /me confirms (bottom bar) */
+  text-align: center;
+}
+.spotify-bottom {
+  /* bottom bar under the queue (task 121): settings left (disconnect; the
+     poll-interval picker lives inside the player controls), profile right -
+     the same height, flush to the opposite sides */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
 }
 .spotify-actions {
-  margin-top: 4px;
+  /* left side of the bottom bar: no extra margins (the bar spaces it) */
+  margin: 0;
 }
 
 /* ---------- spotify token page (token viewer/editor, pages/Spotify/token.js) ---------- */
@@ -700,11 +714,6 @@ body.anim-close #showhide img {
   max-width: 420px;
   margin: 0 auto;
 }
-.np-queue-h {
-  color: #88b;
-  font-size: 80%;
-  margin: 0 0 8px;
-}
 .np-q-row {
   display: flex;
   align-items: center;
@@ -780,6 +789,19 @@ body.anim-close #showhide img {
   font-size: 80%;
   margin-top: 8px;
 }
+/* "+N more" is clickable (task 122): the muted empty-line look, but it is a
+   button - the accent color + underline + pointer say "load more" */
+.np-queue-empty.np-queue-more {
+  background: none;
+  border: none;
+  color: #55f;
+  font-family: "Hack", monospace;
+  font-size: 80%;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
+.np-queue-empty.np-queue-more:hover { color: #88aaff; }
 
 /* ---------- small screens ---------- */
 @media (max-width: 600px) {

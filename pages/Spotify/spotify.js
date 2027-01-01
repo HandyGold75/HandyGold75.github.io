@@ -495,12 +495,17 @@
   // refetched after every successful player poll, so a skip/next updates the
   // display without waiting for the next interval tick.
   var QUEUE_MAX_ROWS = 10;      // a long queue would bloat the widget
+  var QUEUE_FETCH = 20;         // rows per /queue fetch (task 122): the
+                                // endpoint accepts limit 1..50 (default 20);
+                                // fetching the default doubles the visible
+                                // window from 10 to the API's own size
   var HIST_MAX = 3;             // how many previously played tracks to keep
   var queueBox = null;          // the .np-queuebox div (renderQueue paints it)
   var queueCache = null;        // last queue array (stale until the next fetch)
   var queueTimer = null;        // in-flight fetchQueue promise (null = idle)
   var recCache = null;          // last recently-played track array (or null)
   var recTimer = null;          // in-flight fetchRecent promise (null = idle)
+  var queueCount = 0;           // rows the last /queue fetch returned (task 122)
 
   // wire the queue section into the widget (called from render() when connected).
   // The queue is NOT fetched here: the first SUCCESSFUL player poll triggers
@@ -531,9 +536,22 @@
   }
 
   function fetchQueue() {
-    return authedFetch(QUEUE_URL, {}, true).then(function (res) {
+    // The default fetch reads the API's own batch (?limit=20, task 122) so a
+    // long queue shows 10 rows + a "+N more" that can load more.
+    return queueFetch(QUEUE_FETCH);
+  }
+
+  // One /queue read for `limit` rows. The endpoint accepts limit 1..50 (the
+  // spec's default is 20 - the value QUEUE_FETCH uses); the response is the
+  // QueueObject { currently_playing, queue }, with no paging/total fields, so
+  // a full batch (>= limit) is the only signal that more rows may exist
+  // (task 122). 204/404 (no active device) is a normal empty queue, not an
+  // error.
+  function queueFetch(limit) {
+    return authedFetch(QUEUE_URL + "?limit=" + limit, {}, true).then(function (res) {
       if (res.status === 204 || res.status === 404) {
-        queueCache = []; // no active device -> nothing queued
+        queueCache = [];
+        queueCount = 0;
         return null;
       }
       return res.json().catch(function () { return null; }).then(function (data) {
@@ -543,6 +561,7 @@
           throw e;
         }
         queueCache = data.queue && data.queue.length ? data.queue : [];
+        queueCount = queueCache.length;
         return queueCache;
       });
     });
@@ -638,19 +657,58 @@
     // upcoming songs: the REAL queue, rendered as-is (task 117 rework). The
     // page never adds tracks to it - when "previous" is pressed anywhere,
     // Spotify re-queues the skipped tracks itself, so the raw queue already
-    // reflects that and nothing can appear twice.
-    sec.appendChild(el("div", "np-queue-h", "Up next"));
+    // reflects that and nothing can appear twice. No section header: the
+    // highlighted now row and the rows after it read as the queue on their
+    // own (task 121).
     if (items.length) {
-      var n = Math.min(items.length, QUEUE_MAX_ROWS);
+      // task 122: the last batch FULL (>= the 20 rows requested) means more
+      // rows may exist beyond what we know -> cap the display and offer the
+      // "+N more" link. A SHORT batch is the whole queue (the QueueObject
+      // carries no total): show all of it - nothing is left to load, so the
+      // link stays hidden. N always reflects the real count (with <10 rows
+      // there is no overflow at all and the line is absent).
+      var n = (queueCount >= QUEUE_FETCH) ? Math.min(items.length, QUEUE_MAX_ROWS) : items.length;
       for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
       if (items.length > n) {
-        sec.appendChild(el("div", "np-queue-empty", "+" + (items.length - n) + " more"));
+        sec.appendChild(queueMore());
       }
     } else {
       sec.appendChild(el("div", "np-queue-empty", "Nothing queued"));
     }
     queueBox.appendChild(sec);
   }
+
+  // the "+N more" line under the up-next list (task 122): only rendered when
+  // the last /queue fetch came back FULL (>= QUEUE_FETCH rows) - the QueueObject
+  // carries no total, so a full batch is the only sign more rows may exist;
+  // a short batch is the whole queue and the line stays hidden. Clicking it
+  // reads the next batch (one API default at a time) and re-renders: the line
+  // then shows the new remainder, or disappears when the batch comes back
+  // short (nothing left). N = the extra rows known at this moment - with <10
+  // cached rows there is no overflow at all and the line is absent.
+  var queueMoreBusy = false; // one expand at a time (same single-flight rule)
+  function queueMore() {
+    var more = el("button", "np-queue-empty np-queue-more", 
+      "+" + (items_length() - QUEUE_MAX_ROWS) + " more");
+    more.type = "button";
+    more.title = "Load more queued tracks";
+    more.addEventListener("click", function () {
+      if (queueMoreBusy || !loadToken()) return;
+      queueMoreBusy = true;
+      more.textContent = "Loading\u2026";
+      queueFetch(QUEUE_FETCH).then(function () {
+        queueMoreBusy = false;
+        renderQueue(); // shows the new rows / the smaller "+N" / nothing left
+      }).catch(function () {
+        queueMoreBusy = false; // transient: keep the display, click again retries
+        more.textContent = "+" + (queueCache.length - QUEUE_MAX_ROWS) + " more";
+      });
+    });
+    return more;
+  }
+  // the overflow count as of the last render (queueCount = rows in the cache;
+  // the visible cap is QUEUE_MAX_ROWS)
+  function items_length() { return queueCache ? queueCache.length : 0; }
 
   // one row: [thumbnail] title / artist. kind: "" upcoming, "now" the
   // highlighted current track (task 116), "hist" a previous one (faded).
@@ -1069,9 +1127,8 @@
     } else {
       profilePlaceholder = el("p", "spotify-hint", "Connected - loading your Spotify profile\u2026");
     }
-    box.appendChild(profilePlaceholder);
-    // now-playing area (task 106) + controls (task 107): its own box under
-    // the profile row so the /me profile swap below never touches it.
+    // now-playing area (task 106) + controls (task 107): its own box, so the
+    // /me profile swap below never touches it.
     var npBox = el("div", "np-box");
     box.appendChild(npBox);
     setupPlayer(npBox);
@@ -1081,6 +1138,11 @@
     box.appendChild(qBox);
     setupQueue(qBox);
 
+    // Bottom bar (task 121): settings left, profile right - both sit under
+    // the queue, at the same height. The poll-interval picker lives INSIDE the
+    // player controls (it is rebuilt with the icons), so the settings side is
+    // just the connect/disconnect button here.
+    var bottom = el("div", "spotify-bottom");
     var actions = el("div", "spotify-actions");
     var disconnect = el("button", "btn", "Disconnect");
     disconnect.type = "button";
@@ -1089,16 +1151,29 @@
       render();
     });
     actions.appendChild(disconnect);
-    box.appendChild(actions);
+    bottom.appendChild(actions);
+    // profile side: cached profile (fast) + live /me (authoritative) swap it
+    // in place below. Identified by node identity, never by position, so the
+    // player box above it is never clobbered. (box.children is an
+    // HTMLCollection in a real browser: no indexOf on it.)
+    var profilePlaceholder;
+    var cached = loadJson(PROFILE_KEY);
+    if (cached && cached.name) {
+      profilePlaceholder = userRow(cached);
+    } else {
+      profilePlaceholder = el("p", "spotify-hint spotify-user-load",
+        "Loading your Spotify profile\u2026");
+    }
+    bottom.appendChild(profilePlaceholder);
+    box.appendChild(bottom);
 
     fetchProfile().then(function (profile) {
-      // Replace the profile row (cached or the "loading" hint) in place -
-      // identified by node identity, never by position, so the player box
-      // below it is never clobbered. (box.children is an HTMLCollection in a
-      // real browser: no indexOf on it.)
       var fresh = userRow(profile);
-      if (box.contains(profilePlaceholder)) box.replaceChild(fresh, profilePlaceholder);
-      else box.insertBefore(fresh, npBox);
+      if (bottom.contains(profilePlaceholder)) {
+        bottom.replaceChild(fresh, profilePlaceholder);
+      } else {
+        bottom.appendChild(fresh); // placeholder was replaced by an error UI
+      }
     }).catch(function (e) {
       // 401 already retried with the refresh token; failing now means the
       // link is dead. Clear the dead credentials so the next click is clean.
@@ -1112,6 +1187,9 @@
   }
 
   function userRow(profile) {
+    // Avatar on top, the bare username below it - like the Links page icons
+    // (icon + centered label), no card, no "connected as ..." wrapper
+    // (task 121).
     var row = el("div", "spotify-user");
     row.setAttribute("aria-live", "polite");
     if (profile.avatar) {
@@ -1121,9 +1199,7 @@
       img.className = "spotify-avatar";
       row.appendChild(img);
     }
-    row.appendChild(el("p", "spotify-username",
-      "Connected as \u201c" + profile.name + "\u201d" +
-      (profile.product ? " (" + profile.product + ")" : "") + "."));
+    row.appendChild(el("p", "spotify-username", profile.name));
     return row;
   }
 
@@ -1216,6 +1292,7 @@
       scheduleRefresh: scheduleRefresh,
       // up-next queue + previous track: task 115 / rework 117
       fetchQueue: fetchQueue,
+      queueFetch: queueFetch,
       triggerQueue: triggerQueue,
       fetchRecent: fetchRecent,
       renderQueue: renderQueue,
