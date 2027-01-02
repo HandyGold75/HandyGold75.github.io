@@ -494,18 +494,26 @@
   // skipped tracks, and the display just mirrors the real queue. Both are
   // refetched after every successful player poll, so a skip/next updates the
   // display without waiting for the next interval tick.
-  var QUEUE_MAX_ROWS = 10;      // a long queue would bloat the widget
-  var QUEUE_FETCH = 20;         // rows per /queue fetch (task 122): the
-                                // endpoint accepts limit 1..50 (default 20);
-                                // fetching the default doubles the visible
-                                // window from 10 to the API's own size
+  var QUEUE_STEP = 10;          // rows per "page" of the display (task 122
+                                // follow-up): the first load shows rows 1..10,
+                                // each "+N more" click reveals the next 10
+                                // (11..20, 21..30, ...). The paging is purely
+                                // in the display - the API call is a single
+                                // plain GET /me/player/queue (its spec takes
+                                // NO query parameters: no limit, no offset),
+                                // so the whole queue is fetched at once and
+                                // only the window into it grows per click.
   var HIST_MAX = 3;             // how many previously played tracks to keep
   var queueBox = null;          // the .np-queuebox div (renderQueue paints it)
   var queueCache = null;        // last queue array (stale until the next fetch)
   var queueTimer = null;        // in-flight fetchQueue promise (null = idle)
   var recCache = null;          // last recently-played track array (or null)
   var recTimer = null;          // in-flight fetchRecent promise (null = idle)
-  var queueCount = 0;           // rows the last /queue fetch returned (task 122)
+  var queueShown = 0;           // upcoming rows currently displayed (task 122
+                                 // follow-up): the display is the queue's first
+                                 // queueShown rows; a fresh read sets it to the
+                                 // first page (1..10), each "+N more" click
+                                 // grows it by one page (11..20, 21..30, ...)
 
   // wire the queue section into the widget (called from render() when connected).
   // The queue is NOT fetched here: the first SUCCESSFUL player poll triggers
@@ -536,22 +544,28 @@
   }
 
   function fetchQueue() {
-    // The default fetch reads the API's own batch (?limit=20, task 122) so a
-    // long queue shows 10 rows + a "+N more" that can load more.
-    return queueFetch(QUEUE_FETCH);
+    // A FRESH read (every player poll): the whole up-next queue in ONE plain
+    // GET /me/player/queue (task 122 follow-up - the endpoint's spec takes
+    // no query parameters), then the display window resets to the first page
+    // (rows 1..10). The queue is re-read from the top each poll - it is the
+    // authoritative "what's up next" list - so an expanded view resets to
+    // page 1; the "+N more" button re-extends it.
+    return queueFetch().then(function () {
+      queueShown = Math.min(QUEUE_STEP, items_length());
+      return queueShown;
+    });
   }
 
-  // One /queue read for `limit` rows. The endpoint accepts limit 1..50 (the
-  // spec's default is 20 - the value QUEUE_FETCH uses); the response is the
-  // QueueObject { currently_playing, queue }, with no paging/total fields, so
-  // a full batch (>= limit) is the only signal that more rows may exist
-  // (task 122). 204/404 (no active device) is a normal empty queue, not an
-  // error.
-  function queueFetch(limit) {
-    return authedFetch(QUEUE_URL + "?limit=" + limit, {}, true).then(function (res) {
+  // One /queue read: the QueueObject { currently_playing, queue } - the
+  // queue is a plain array with no paging/total fields, so the fetch simply
+  // replaces the cache; the display window (queueShown) is owned by its
+  // caller (fetchQueue sets the first page, the "+N more" click extends it).
+  // 204/404 (no active device) is a normal empty queue, not an error.
+  function queueFetch() {
+    return authedFetch(QUEUE_URL, {}, true).then(function (res) {
       if (res.status === 204 || res.status === 404) {
         queueCache = [];
-        queueCount = 0;
+        queueShown = 0;
         return null;
       }
       return res.json().catch(function () { return null; }).then(function (data) {
@@ -561,7 +575,9 @@
           throw e;
         }
         queueCache = data.queue && data.queue.length ? data.queue : [];
-        queueCount = queueCache.length;
+        // the window may never exceed the queue (a track finished / the
+        // queue shrank since the previous read)
+        if (queueShown > queueCache.length) queueShown = queueCache.length;
         return queueCache;
       });
     });
@@ -661,13 +677,14 @@
     // highlighted now row and the rows after it read as the queue on their
     // own (task 121).
     if (items.length) {
-      // task 122: the last batch FULL (>= the 20 rows requested) means more
-      // rows may exist beyond what we know -> cap the display and offer the
-      // "+N more" link. A SHORT batch is the whole queue (the QueueObject
-      // carries no total): show all of it - nothing is left to load, so the
-      // link stays hidden. N always reflects the real count (with <10 rows
-      // there is no overflow at all and the line is absent).
-      var n = (queueCount >= QUEUE_FETCH) ? Math.min(items.length, QUEUE_MAX_ROWS) : items.length;
+      // task 122 follow-up: windowed paging. The display shows rows 1..n with
+      // n = queueShown: a fresh load shows the first QUEUE_STEP rows (1..10),
+      // and each "+N more" click grows the window by one page (11..20, 21..30,
+      // ...). The whole queue is already in the cache (one plain /queue read),
+      // so paging is a local window into it. The "+N more" button is offered
+      // while MORE rows sit beyond the window; once the window covers the
+      // whole queue (a short queue, or the last page) it is gone.
+      var n = Math.min(queueShown, items.length);
       for (var i = 0; i < n; i++) sec.appendChild(queueRow(items[i], ""));
       if (items.length > n) {
         sec.appendChild(queueMore());
@@ -678,36 +695,25 @@
     queueBox.appendChild(sec);
   }
 
-  // the "+N more" line under the up-next list (task 122): only rendered when
-  // the last /queue fetch came back FULL (>= QUEUE_FETCH rows) - the QueueObject
-  // carries no total, so a full batch is the only sign more rows may exist;
-  // a short batch is the whole queue and the line stays hidden. Clicking it
-  // reads the next batch (one API default at a time) and re-renders: the line
-  // then shows the new remainder, or disappears when the batch comes back
-  // short (nothing left). N = the extra rows known at this moment - with <10
-  // cached rows there is no overflow at all and the line is absent.
-  var queueMoreBusy = false; // one expand at a time (same single-flight rule)
+  // the "+N more" button under the up-next list (task 122 follow-up):
+  // rendered while MORE rows sit beyond the current display window. N = the
+  // rows the next click reveals (one page, QUEUE_STEP rows, or fewer for the
+  // last page). The whole queue is already fetched (one plain /queue read),
+  // so the click is local - it widens the window by one page and re-renders;
+  // the button disappears once the window covers the whole queue.
   function queueMore() {
-    var more = el("button", "np-queue-empty np-queue-more", 
-      "+" + (items_length() - QUEUE_MAX_ROWS) + " more");
+    var extra = Math.min(QUEUE_STEP, items_length() - queueShown);
+    var more = el("button", "np-queue-empty np-queue-more",
+      "+" + extra + " more");
     more.type = "button";
     more.title = "Load more queued tracks";
     more.addEventListener("click", function () {
-      if (queueMoreBusy || !loadToken()) return;
-      queueMoreBusy = true;
-      more.textContent = "Loading\u2026";
-      queueFetch(QUEUE_FETCH).then(function () {
-        queueMoreBusy = false;
-        renderQueue(); // shows the new rows / the smaller "+N" / nothing left
-      }).catch(function () {
-        queueMoreBusy = false; // transient: keep the display, click again retries
-        more.textContent = "+" + (queueCache.length - QUEUE_MAX_ROWS) + " more";
-      });
+      queueShown = Math.min(items_length(), queueShown + QUEUE_STEP);
+      renderQueue(); // the next page / the smaller "+N" / nothing left
     });
     return more;
   }
-  // the overflow count as of the last render (queueCount = rows in the cache;
-  // the visible cap is QUEUE_MAX_ROWS)
+  // the rows in the last /queue read (the whole up-next queue)
   function items_length() { return queueCache ? queueCache.length : 0; }
 
   // one row: [thumbnail] title / artist. kind: "" upcoming, "now" the
@@ -829,9 +835,15 @@
       ctrl.appendChild(r2);
     }
 
-    // poll-interval row: a fixed set of small 1..10 s options (task 111).
-    // The picker is plain HTML and never rebuilt by the progress ticker,
-    // so the user can change the cadence at any time while playing.
+    playerBox.appendChild(ctrl);
+  }
+
+  // poll-interval row: a fixed set of small 1..10 s options (task 111). It
+  // lives in the bottom bar's left column, just above the Disconnect button
+  // (NOT inside the player controls), so it survives the per-poll re-render
+  // of the now-playing area and the user can change the cadence at any time
+  // while playing.
+  function buildPollSettingsRow(host) {
     var r3 = el("div", "np-row np-settings");
     r3.appendChild(el("span", "np-set-label", "Poll every"));
     var sel = el("select", "np-select");
@@ -849,9 +861,7 @@
     });
     r3.appendChild(sel);
     r3.appendChild(el("span", "np-set-label", "seconds"));
-    ctrl.appendChild(r3);
-
-    playerBox.appendChild(ctrl);
+    host.appendChild(r3);
   }
 
   // one control call; a 401 refreshes once and retries (same rule as the
@@ -1139,11 +1149,13 @@
     setupQueue(qBox);
 
     // Bottom bar (task 121): settings left, profile right - both sit under
-    // the queue, at the same height. The poll-interval picker lives INSIDE the
-    // player controls (it is rebuilt with the icons), so the settings side is
-    // just the connect/disconnect button here.
+    // the queue, at the same height. The settings column stacks the
+    // poll-interval picker just above the Disconnect button (the picker was
+    // pulled out of the player controls, where it sat between the volume row
+    // and the queue).
     var bottom = el("div", "spotify-bottom");
     var actions = el("div", "spotify-actions");
+    buildPollSettingsRow(actions);
     var disconnect = el("button", "btn", "Disconnect");
     disconnect.type = "button";
     disconnect.addEventListener("click", function () {
@@ -1297,6 +1309,8 @@
       fetchRecent: fetchRecent,
       renderQueue: renderQueue,
       queueCache: function () { return queueCache; },
+      queueShown: function () { return queueShown; },
+      items_length: items_length,
       recCache: function () { return recCache; },
       keys: { TOKEN: TOKEN_KEY, PROFILE: PROFILE_KEY, PENDING: PENDING_KEY, POLL: POLL_KEY,
         HIST_OPEN: HIST_OPEN_KEY },

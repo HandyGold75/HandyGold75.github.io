@@ -499,9 +499,9 @@ body.anim-close #showhide img {
   text-align: center;
 }
 .spotify-bottom {
-  /* bottom bar under the queue (task 121): settings left (disconnect; the
-     poll-interval picker lives inside the player controls), profile right -
-     the same height, flush to the opposite sides */
+  /* bottom bar under the queue (task 121): settings left (the poll-interval
+     picker stacked just above the Disconnect button - task 121 follow-up),
+     profile right - the same height, flush to the opposite sides */
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -509,8 +509,18 @@ body.anim-close #showhide img {
   margin-top: 14px;
 }
 .spotify-actions {
-  /* left side of the bottom bar: no extra margins (the bar spaces it) */
+  /* left column of the bottom bar: the poll-interval picker sits just above
+     the Disconnect button, stacked and centered (task 121 follow-up - the
+     picker was pulled out of the player controls) */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   margin: 0;
+}
+.spotify-actions .np-settings {
+  /* the picker row's usual top margin is gone: the column gap spaces it */
+  margin-top: 0;
 }
 
 /* ---------- spotify token page (token viewer/editor, pages/Spotify/token.js) ---------- */
