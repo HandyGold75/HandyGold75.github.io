@@ -178,6 +178,11 @@ function makeFetch() {
 const TOKEN = "https://accounts.spotify.com/api/token";
 const ME = "https://api.spotify.com/v1/me";
 const PLAYER = "https://api.spotify.com/v1/me/player";
+// task 122 follow-up: the queue is fetched in ONE plain GET (the endpoint's
+// spec takes no query parameters), and the page shows it in pages of 10
+// (windowed display): the first read shows rows 1..10; each "+N more" click
+// widens the display window locally (11..20, 21..30, ...) with no second
+// API call. No more button once the window covers the whole queue.
 const QUE = "https://api.spotify.com/v1/me/player/queue";
 // recently-played history (task 117 rework): the page fetches with ?limit=3
 const RECENT = "https://api.spotify.com/v1/me/player/recently-played?limit=3";
@@ -862,9 +867,19 @@ function sandbox(opts) {
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "AT9", refresh: "RT9", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
+    // task 121 follow-up: the settings row (the poll-interval picker) no
+    // longer sits in the player controls - it is in the bottom bar's left
+    // column, just above the Disconnect button
     const np = widget.byClass("np-box")[0];
-    // the settings row is the 3rd row in the controls block
-    const settings = np.byClass("np-settings")[0];
+    check("poll: picker is NOT in the player controls (moved to the bottom bar)",
+      np.byClass("np-settings").length === 0);
+    const bottom = widget.byClass("spotify-bottom")[0];
+    const actions = bottom && bottom.children[0];
+    check("poll: settings column = [picker row, Disconnect] (picker just above)",
+      !!actions && actions.children.length === 2 &&
+      actions.children[0].className.indexOf("np-settings") >= 0 &&
+      actions.children[1].type === "button" && actions.children[1].textContent === "Disconnect");
+    const settings = actions && actions.children[0];
     check("poll: settings row rendered (label + select + label)", !!settings && settings.children.length === 3);
     const sel = settings && settings.children[1];
     check("poll: select is a real <select> element", !!sel && sel.tagName === "select");
@@ -1113,8 +1128,13 @@ function sandbox(opts) {
       qbox.byClass("np-queue")[0].children[0] === qbox.byClass("np-q-hh")[0] &&
       qbox.byClass("np-queue")[0].children[1] === hist[0] &&
       qbox.byClass("np-queue")[0].children[2] === qbox.byClass("np-q-now")[0] &&
-      qbox.byClass("np-queue")[0].children[3].textContent === "Up next");
+      qbox.byClass("np-queue")[0].children[3].text().indexOf("Track A") >= 0);
     check("qdisp: 4 rows total (1 history + now + 2 upcoming)", qbox.byClass("np-q-row").length === 4);
+    // task 121: the "Up next" header is gone - the highlighted now row and
+    // the rows after it read as the queue on their own
+    check("qdisp (task 121): no 'Up next' header rendered",
+      qbox.byClass("np-queue-h").length === 0 &&
+      !qbox.children.some((n) => n.text && n.text().indexOf("Up next") >= 0));
   }
 
   // ---- 27: recently-played history (task 117 rework) - comes from the API ----
@@ -1159,26 +1179,35 @@ function sandbox(opts) {
       hrow.some((r) => r.text().indexOf("Played One") >= 0) && hrow.some((r) => r.text().indexOf("Played Three") >= 0));
   }
 
-  // ---- 28: queue edge states (task 115) - empty queue + idle + cap ----
+  // ---- 28: queue edge states (task 115/122) - empty queue + idle + paging ----
   {
     fresh();
     const f = makeFetch();
     const items = [];
-    for (let i = 1; i <= 12; i++) items.push(qitem("T" + i, "Art")); // 12 -> cap 10 + "+2 more"
+    for (let i = 1; i <= 12; i++) items.push(qitem("T" + i, "Art")); // 12 queued
     f.queue.push(
       { status: 200, body: { display_name: "HandyGold75", product: "premium" }, match: ME },
       { status: 200, body: trackState({}), match: PLAYER },                 // poll 1
-      { status: 200, body: queueResp(items), match: QUE }                   // 12 upcoming
+      { status: 200, body: queueResp(items), match: QUE }                   // the whole queue, one plain read
     );
     const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
     s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
     s.document._domReady();
     await ticks();
     const qbox = widget.byClass("np-queuebox")[0];
-    // 10 upcoming (capped) + the highlighted now row = 11 rows
-    check("qedge: long queue capped at 10 upcoming rows (+ now row)", qbox.byClass("np-q-row").length === 11 &&
-      qbox.byClass("np-q-now").length === 1);
-    check("qedge: overflow noted as +2 more", qbox.byClass("np-queue-empty").some((n) => n.textContent === "+2 more"));
+    // task 122 follow-up: one plain /queue read fetches the whole queue, and
+    // the display shows the first page (rows 1..10); rows 11..12 sit beyond
+    // the window -> a "+2 more" button is offered (N = the rows the next
+    // click reveals)
+    check("qedge (task 122): 12 queued -> page 1 shows 10 rows + '+2 more' button",
+      qbox.byClass("np-q-row").length === 11 && qbox.byClass("np-q-now").length === 1 &&
+      qbox.byClass("np-queue-more").length === 1 && qbox.byClass("np-queue-more")[0].textContent === "+2 more");
+    // click: the window widens locally (no second API call) -> all 12 rows
+    // are shown and the button is gone
+    qbox.byClass("np-queue-more")[0].click();
+    check("qedge (task 122): click widens the window -> all 12 rows, no button, still one /queue call",
+      qbox.byClass("np-q-row").length === 13 && qbox.byClass("np-queue-more").length === 0 &&
+      f.calls.filter((c) => c.url === QUE).length === 1);
   }
   {
     // empty queue (no explicit next songs): the section still renders, muted
@@ -1317,6 +1346,98 @@ function sandbox(opts) {
     const histRows = qbox.byClass("np-q-hist");
     check("prevplay: history shows the played feed (C, D), not the now track",
       histRows.length === 2 && histRows.every((r) => r.text().indexOf("TrackB") < 0));
+  }
+
+  // ---- 33: bottom bar layout (task 121) + windowed queue paging (task 122) ----
+  // 121: the page is now  [player][queue][bottom] with bottom =
+  //      [settings column left: poll picker just above the Disconnect button]
+  //      ... [avatar + username (right)]; no profile row up top, no "Up next"
+  //      header, no "Connected as ..." wrapper text, and the poll picker is
+  //      NOT in the player controls anymore.
+  // 122: windowed paging - one plain /queue read fetches the whole queue;
+  //      the display shows rows 1..10 + a "+10 more" button; each click
+  //      widens the window locally by 10 (11..20, then 21..30) with no
+  //      second API call; the button is gone once the window covers the
+  //      whole queue.
+  {
+    fresh();
+    const f = makeFetch();
+    const many = [];
+    for (let i = 1; i <= 30; i++) many.push(qitem("Q" + i, "Art"));   // a 30-track queue
+    f.queue.push(
+      { status: 200, body: { display_name: "HandyGold75", product: "premium", images: [{ url: "https://i.s.example/u.jpg" }] }, match: ME },
+      { status: 200, body: trackState({}), match: PLAYER },                              // poll 1
+      { status: 200, body: queueResp(many), match: QUE }                                 // the whole 30-track queue, one plain read
+    );
+    const s = sandbox({ fetchMock: f, search: "", pathname: "/pages/Spotify/spotify.html", clientFile: realFixture });
+    s.storage.setItem("hg75_spotify_token", JSON.stringify({ access: "ATQ", refresh: "RTQ", expires: Date.now() + 3600000 }));
+    s.document._domReady();
+    await ticks();
+    // ---- task 121: bottom bar layout ----
+    const bottom = widget.byClass("spotify-bottom")[0];
+    check("layout: bottom bar rendered at the end of the widget (after the queue box)",
+      !!bottom && widget.children[widget.children.length - 1] === bottom);
+    check("layout: bottom bar = [settings column left, profile right]",
+      bottom.children.length === 2 && bottom.children[0].className.indexOf("spotify-actions") >= 0 &&
+      bottom.children[1].className.indexOf("spotify-user") >= 0);
+    const actions = bottom.children[0];
+    // the settings column stacks the poll picker just above Disconnect
+    check("layout: settings column = [poll picker row, Disconnect] (picker just above the button)",
+      actions.children.length === 2 &&
+      actions.children[0].className.indexOf("np-settings") >= 0 &&
+      actions.children[0].byClass("np-select").length === 1 &&
+      actions.children[1].type === "button" && actions.children[1].textContent === "Disconnect" &&
+      actions.children[1].className.indexOf("btn") >= 0);
+    // the poll picker is NOT in the player controls anymore
+    check("layout: no settings row left in the player controls (the picker moved to the bottom bar)",
+      widget.byClass("np-box")[0].byClass("np-settings").length === 0);
+    // no profile row up top anymore
+    check("layout: no profile row above the now-playing box (it is in the bottom bar)",
+      widget.children.indexOf(widget.byClass("np-box")[0]) === 0 &&
+      !widget.children.slice(0, widget.children.indexOf(widget.byClass("np-box")[0])).some((c) => c.byClass && c.byClass("spotify-user").length));
+    // the profile: avatar + the BARE username (no "Connected as" wrapper, no product)
+    const user = bottom.children[1];
+    check("layout: username is bare (no 'Connected as' text, no product note)",
+      user.byClass("spotify-username").length === 1 &&
+      user.byClass("spotify-username")[0].textContent === "HandyGold75" &&
+      user.text().indexOf("Connected as") < 0 && user.text().indexOf("premium") < 0);
+    check("layout: avatar image present in the profile column", user.children.some((c) => c.src && c.className.indexOf("spotify-avatar") >= 0));
+    // no "Up next" header anywhere
+    check("layout: no 'Up next' header in the queue section",
+      !widget.byClass("np-queuebox")[0].byClass("np-queue-h").length &&
+      !widget.byClass("np-queuebox")[0].children.some((n) => n.text && n.text().indexOf("Up next") >= 0));
+
+    // ---- task 122: windowed display - 1..10, then 11..20, then 21..30 ----
+    const qbox = widget.byClass("np-queuebox")[0];
+    check("more: page 1 -> rows 1..10 + '+10 more' button",
+      qbox.byClass("np-q-row").length === 11 && qbox.byClass("np-queue-more").length === 1 &&
+      qbox.byClass("np-queue-more")[0].textContent === "+10 more" && qbox.byClass("np-queue-more")[0].type === "button");
+    // click 1: widens the window locally (10 -> 20) -> rows 11..20 appear
+    qbox.byClass("np-queue-more")[0].click();
+    check("more: click 1 widens the window -> rows 1..20 shown, '+10 more' stays",
+      qbox.byClass("np-q-row").length === 21 &&
+      qbox.byClass("np-q-row")[1].text().indexOf("Q1") >= 0 &&
+      qbox.byClass("np-q-row")[10].text().indexOf("Q10") >= 0 &&
+      qbox.byClass("np-q-row")[11].text().indexOf("Q11") >= 0 &&
+      qbox.byClass("np-q-row")[20].text().indexOf("Q20") >= 0 &&
+      qbox.byClass("np-queue-more").length === 1 &&
+      qbox.byClass("np-queue-more")[0].textContent === "+10 more");
+    // click 2: widens it again (20 -> 30) -> the window covers the whole
+    // queue: all 30 rows shown, the button is gone
+    qbox.byClass("np-queue-more")[0].click();
+    check("more: click 2 widens the window -> all 30 rows, no button, still one /queue call",
+      qbox.byClass("np-q-row").length === 31 &&
+      qbox.byClass("np-q-row")[30].text().indexOf("Q30") >= 0 &&
+      qbox.byClass("np-queue-more").length === 0 &&
+      f.calls.filter((c) => c.url === QUE).length === 1);
+    // a fresh read (a poll) starts on page 1 again with the button offered
+    f.queue.push({ status: 200, body: queueResp(many), match: QUE });
+    s.api.fetchQueue();
+    await ticks();
+    s.api.renderQueue();
+    check("more: a fresh read re-renders page 1 (10 rows) with the '+10 more' button",
+      qbox.byClass("np-q-row").length === 11 && qbox.byClass("np-queue-more").length === 1 &&
+      qbox.byClass("np-queue-more")[0].textContent === "+10 more");
   }
 
   // ---- 29: queue 401 retry (task 115) - same refresh-once path as the poll ----
